@@ -1,0 +1,13 @@
+{
+  "file": "/path/to/your/logs/{latest}/collect.log",
+  "server": "https://your-domain.example/api/v1/sources",
+  "source": "your-source-id",
+  "token": "",
+  "autoToken": true,
+  "bootstrapToken": "",
+  "interval": 1000,
+  "start": "start",
+  "batch": 200,
+  "maxReadBytes": 262144,
+  "maxPendingLines": 50000
+}
