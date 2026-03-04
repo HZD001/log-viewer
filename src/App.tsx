@@ -24,10 +24,11 @@ import {
 } from './utils/storage';
 import type { LogEntry, FilterRule, HighlightRule, LogStats, ColumnConfig } from './types/log';
 import { DEFAULT_COLUMNS } from './types/log';
-import { Upload, Search, Settings, FileText, X, Clock, Play, Pause, Trash2, GripVertical, Cloud } from 'lucide-react';
+import { Upload, Search, Settings, FileText, X, Clock, Play, Pause, Trash2, GripVertical, Cloud, Github, BookOpen } from 'lucide-react';
 import cn from 'classnames';
 
 const SAMPLE_LOGS = '';
+const GITHUB_REPO_URL = (import.meta.env.VITE_GITHUB_REPO as string | undefined) || 'https://github.com/HZD001/log-viewer';
 
 type OpenFilePicker = (options?: {
   multiple?: boolean;
@@ -36,6 +37,66 @@ type OpenFilePicker = (options?: {
 type WindowWithFilePicker = Window & {
   showOpenFilePicker?: OpenFilePicker;
 };
+
+function trimValue(rawValue: string): string {
+  return rawValue.trim().replace(/^[`"' ]+|[`"', ]+$/g, '');
+}
+
+function parseAgentPasteValues(rawText: string): Partial<RemoteSourceSettings> {
+  const text = rawText.trim();
+  if (!text) return {};
+
+  let serverUrl = '';
+  let sourceKey = '';
+  let token = '';
+
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const pick = (...keys: string[]) =>
+      keys
+        .map((key) => parsed[key])
+        .find((value) => typeof value === 'string' && String(value).trim()) as string | undefined;
+
+    serverUrl = trimValue(pick('serverUrl', 'server', 'sourcesUrl', '在线服务') ?? '');
+    sourceKey = trimValue(pick('sourceKey', 'sourceId', 'source', '源ID') ?? '');
+    token = trimValue(pick('token', 'viewerToken', '访问Token') ?? '');
+  } catch {
+    const lines = text.split(/\r?\n/);
+    const extractValue = (patterns: RegExp[]) => {
+      for (const line of lines) {
+        for (const pattern of patterns) {
+          const match = line.match(pattern);
+          if (match?.[1]) return trimValue(match[1]);
+        }
+      }
+      return '';
+    };
+
+    serverUrl = extractValue([
+      /(?:在线服务|serverUrl|sourcesUrl|server)\s*[:：=]\s*(.+)$/i,
+    ]);
+    sourceKey = extractValue([
+      /(?:源ID|sourceId|sourceKey|source)\s*[:：=]\s*(.+)$/i,
+    ]);
+    token = extractValue([
+      /(?:Token|viewerToken)\s*[:：=]\s*(.+)$/i,
+    ]);
+  }
+
+  if (serverUrl) {
+    try {
+      const parsedServer = new URL(serverUrl);
+      const queryToken = trimValue(String(parsedServer.searchParams.get('token') ?? ''));
+      if (!token && queryToken) {
+        token = queryToken;
+      }
+    } catch {
+      // noop
+    }
+  }
+
+  return { serverUrl, sourceKey, token };
+}
 
 function getDefaultHighlightRules(): HighlightRule[] {
   return [
@@ -70,6 +131,11 @@ function App() {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null);
   const [showRules, setShowRules] = useState(true);
+  const [showAgentGuide, setShowAgentGuide] = useState(false);
+  const [showRemoteConfigHelp, setShowRemoteConfigHelp] = useState(false);
+  const [showAgentPastePanel, setShowAgentPastePanel] = useState(false);
+  const [agentPasteText, setAgentPasteText] = useState('');
+  const [remoteGuideMessage, setRemoteGuideMessage] = useState<string | null>(null);
   const [showStats] = useState(true);
   const [timeRange, setTimeRange] = useState<TimeRange>({
     start: null,
@@ -325,6 +391,35 @@ function App() {
 
   const clearSearch = () => setSearchTerm('');
 
+  const applyAgentPaste = useCallback(() => {
+    const parsed = parseAgentPasteValues(agentPasteText);
+    if (!parsed.serverUrl && !parsed.sourceKey && !parsed.token) {
+      setRemoteGuideMessage('未识别到有效配置，请粘贴 agent 控制台输出或 JSON。');
+      return;
+    }
+
+    setRemoteSettings((prev) => ({
+      serverUrl: parsed.serverUrl || prev.serverUrl,
+      sourceKey: parsed.sourceKey || prev.sourceKey,
+      token: parsed.token || prev.token,
+    }));
+
+    setRemoteGuideMessage('已自动填充在线服务/源ID/Token。');
+  }, [agentPasteText, setRemoteSettings]);
+
+  useEffect(() => {
+    if (!showAgentGuide) return;
+
+    const onKeydown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowAgentGuide(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeydown);
+    return () => window.removeEventListener('keydown', onKeydown);
+  }, [showAgentGuide]);
+
   return (
     <div className="h-screen flex flex-col bg-gray-100">
       <header className="bg-white border-b border-gray-200 px-4 py-2 flex items-center gap-3 shrink-0">
@@ -459,38 +554,139 @@ function App() {
             <Trash2 size={16} />
             <span>清空</span>
           </button>
+
+          <button
+            onClick={() => setShowAgentGuide(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded transition-colors"
+            title="查看 Agent 使用教程"
+          >
+            <BookOpen size={16} />
+            <span>Agent教程</span>
+          </button>
+
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-700 bg-gray-100 hover:bg-gray-200 rounded transition-colors"
+            title="打开 GitHub 仓库"
+          >
+            <Github size={16} />
+            <span>GitHub</span>
+          </a>
         </div>
       </header>
 
       {realtimeMode === 'remote' && (
-        <div className="bg-gray-50 border-b border-gray-200 px-4 py-2 flex flex-wrap items-center gap-2 text-xs shrink-0">
-          <span className="text-gray-500 shrink-0">在线服务</span>
-          <input
-            type="text"
-            value={remoteSettings.serverUrl}
-            onChange={(e) => setRemoteSettings(prev => ({ ...prev, serverUrl: e.target.value }))}
-            placeholder="http://127.0.0.1:8787 或 /api/v1/sources?token=xxx"
-            className="w-56 px-2 py-1 border border-gray-300 rounded bg-white text-xs"
-          />
-          <span className="text-gray-500 shrink-0">源ID</span>
-          <input
-            type="text"
-            value={remoteSettings.sourceKey}
-            onChange={(e) => setRemoteSettings(prev => ({ ...prev, sourceKey: e.target.value }))}
-            placeholder="prod-worker-1"
-            className="w-40 px-2 py-1 border border-gray-300 rounded bg-white text-xs"
-          />
-          <span className="text-gray-500 shrink-0">Token</span>
-          <input
-            type="text"
-            value={remoteSettings.token}
-            onChange={(e) => setRemoteSettings(prev => ({ ...prev, token: e.target.value }))}
-            placeholder="可选"
-            className="w-36 px-2 py-1 border border-gray-300 rounded bg-white text-xs"
-          />
-          <span className={cn('text-xs', remoteReady ? 'text-green-600' : 'text-amber-600')}>
-            {remoteReady ? '在线源配置已就绪' : '请填写服务地址和源ID'}
-          </span>
+        <div className="bg-gray-50 border-b border-gray-200 px-4 py-2 text-xs shrink-0 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium text-gray-700">在线源配置</span>
+            <button
+              onClick={() => setShowRemoteConfigHelp((prev) => !prev)}
+              className="px-2 py-1 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+            >
+              {showRemoteConfigHelp ? '收起说明' : '配置说明'}
+            </button>
+            <button
+              onClick={() => setShowAgentPastePanel((prev) => !prev)}
+              className="px-2 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100"
+            >
+              {showAgentPastePanel ? '收起粘贴区' : '粘贴 Agent 输出自动填充'}
+            </button>
+            <span className={cn('text-xs', remoteReady ? 'text-green-600' : 'text-amber-600')}>
+              {remoteReady ? '在线源配置已就绪' : '请填写在线服务和源ID'}
+            </span>
+            {remoteGuideMessage && (
+              <span className="text-xs text-blue-700">{remoteGuideMessage}</span>
+            )}
+          </div>
+
+          <div className="grid gap-2 md:grid-cols-3">
+            <label className="flex flex-col gap-1">
+              <span className="text-gray-500">在线服务</span>
+              <input
+                type="text"
+                value={remoteSettings.serverUrl}
+                onChange={(e) => {
+                  setRemoteGuideMessage(null);
+                  setRemoteSettings(prev => ({ ...prev, serverUrl: e.target.value }));
+                }}
+                placeholder="http://127.0.0.1:8787 或 /api/v1/sources?token=xxx"
+                className="w-full px-2 py-1 border border-gray-300 rounded bg-white text-xs"
+              />
+              <span className="text-[11px] text-gray-400">配置位置：agent/config.local.json 的 server</span>
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-gray-500">源ID</span>
+              <input
+                type="text"
+                value={remoteSettings.sourceKey}
+                onChange={(e) => {
+                  setRemoteGuideMessage(null);
+                  setRemoteSettings(prev => ({ ...prev, sourceKey: e.target.value }));
+                }}
+                placeholder="mt-multi-collect"
+                className="w-full px-2 py-1 border border-gray-300 rounded bg-white text-xs"
+              />
+              <span className="text-[11px] text-gray-400">配置位置：agent/config.local.json 的 source（或 --source）</span>
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-gray-500">Token（可选）</span>
+              <input
+                type="text"
+                value={remoteSettings.token}
+                onChange={(e) => {
+                  setRemoteGuideMessage(null);
+                  setRemoteSettings(prev => ({ ...prev, token: e.target.value }));
+                }}
+                placeholder="agent 输出的 viewer token"
+                className="w-full px-2 py-1 border border-gray-300 rounded bg-white text-xs"
+              />
+              <span className="text-[11px] text-gray-400">配置位置：agent 启动日志中的 Token 行</span>
+            </label>
+          </div>
+
+          {showRemoteConfigHelp && (
+            <div className="rounded border border-indigo-200 bg-indigo-50/60 px-3 py-2 text-xs text-indigo-900 leading-5">
+              <p><strong>谁来配置源ID：</strong>在日志机器上配置 Agent（`agent/config.local.json` 的 `source` 或 `--source`）。</p>
+              <p><strong>网页里填什么：</strong>在线服务、源ID、Token 三项都填 Agent 启动后打印的“front-end paste values”。</p>
+              <p><strong>匹配规则：</strong>前端“源ID”必须与 Agent 的 `source` 完全一致，否则看不到日志。</p>
+            </div>
+          )}
+
+          {showAgentPastePanel && (
+            <div className="rounded border border-blue-200 bg-blue-50/60 px-3 py-2 space-y-2">
+              <p className="text-xs text-blue-900">粘贴 Agent 控制台输出（支持整段文本或 JSON），点击“解析并填充”。</p>
+              <textarea
+                value={agentPasteText}
+                onChange={(e) => {
+                  setRemoteGuideMessage(null);
+                  setAgentPasteText(e.target.value);
+                }}
+                placeholder={'[agent] front-end paste values:\n[agent]   在线服务: http://127.0.0.1:8787/api/v1/sources?token=xxx\n[agent]   源ID: mt-multi-collect\n[agent]   Token: xxx'}
+                className="w-full min-h-24 px-2 py-1 border border-blue-200 rounded bg-white text-xs font-mono"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={applyAgentPaste}
+                  className="px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
+                >
+                  解析并填充
+                </button>
+                <button
+                  onClick={() => {
+                    setAgentPasteText('');
+                    setRemoteGuideMessage(null);
+                  }}
+                  className="px-2.5 py-1 rounded bg-white text-blue-700 border border-blue-300 hover:bg-blue-100"
+                >
+                  清空
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -575,6 +771,74 @@ function App() {
           <LogDetail entry={selectedEntry} onClose={() => setSelectedEntry(null)} />
         </div>
       </div>
+
+      {showAgentGuide && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setShowAgentGuide(false)}>
+          <div
+            className="w-full max-w-3xl max-h-[85vh] overflow-auto bg-white rounded-lg shadow-xl border border-gray-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 bg-white border-b border-gray-200 px-5 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BookOpen size={18} className="text-indigo-600" />
+                <h2 className="text-base font-semibold text-gray-800">Agent 使用教程</h2>
+              </div>
+              <button
+                onClick={() => setShowAgentGuide(false)}
+                className="p-1.5 rounded text-gray-500 hover:text-gray-700 hover:bg-gray-100"
+                aria-label="关闭教程"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 space-y-4 text-sm text-gray-700 leading-6">
+              <div>
+                <h3 className="font-semibold text-gray-900">1. 启动实时服务（服务端）</h3>
+                <pre className="mt-2 bg-gray-900 text-gray-100 rounded p-3 overflow-auto text-xs"><code>npm run realtime:server</code></pre>
+              </div>
+
+              <div>
+                <h3 className="font-semibold text-gray-900">2. 配置 Agent（日志所在机器）</h3>
+                <p className="mt-1 text-gray-600">默认读取 <code>agent/config.local.json</code>。在线服务和源ID都在这里配：</p>
+                <pre className="mt-2 bg-gray-900 text-gray-100 rounded p-3 overflow-auto text-xs"><code>{`{
+  "file": "/Users/xxx/.../{latest}/collect.log",
+  "server": "http://127.0.0.1:8787",
+  "source": "mt-multi-collect"
+}`}</code></pre>
+                <p className="mt-1 text-gray-600"><code>{'{latest}'}</code> 会自动选最新日期目录。</p>
+              </div>
+
+              <div>
+                <h3 className="font-semibold text-gray-900">3. 启动 Agent</h3>
+                <pre className="mt-2 bg-gray-900 text-gray-100 rounded p-3 overflow-auto text-xs"><code>npm run realtime:agent</code></pre>
+                <p className="mt-1 text-gray-600">或显式指定配置文件：</p>
+                <pre className="mt-2 bg-gray-900 text-gray-100 rounded p-3 overflow-auto text-xs"><code>npm run realtime:agent -- --config ./agent/config.json</code></pre>
+              </div>
+
+              <div>
+                <h3 className="font-semibold text-gray-900">4. 前端连接在线源</h3>
+                <div className="mt-1 text-gray-600 space-y-1">
+                  <p>Agent 启动后会打印“前端可粘贴配置”，字段一一对应：</p>
+                  <p><code>在线服务</code> ← agent 输出的“在线服务”</p>
+                  <p><code>源ID</code> ← agent 的 <code>source</code>（必须完全一致）</p>
+                  <p><code>Token</code> ← agent 输出的 Token（可选）</p>
+                  <p>页面切到 <code>在线源</code> 填完后，点 <code>实时</code>。</p>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="font-semibold text-gray-900">5. 常见问题</h3>
+                <ul className="list-disc pl-5 space-y-1 text-gray-600">
+                  <li><code>401 Unauthorized</code>：检查 token 是否过期，重启 Agent 重新获取。</li>
+                  <li>没有新日志：确认 file 路径存在且目标进程仍在写入。</li>
+                  <li>线上地址正常但没数据：确认服务端可访问、端口放行、source 一致。</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

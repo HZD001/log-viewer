@@ -85,6 +85,24 @@ agent 会自动从日期目录中选择最新且存在的 `collect.log`，目录
 
 前端会自动本地记忆在线配置。
 
+### 5. 在线服务 / 源ID 到底在哪配置
+
+配置发生在两端，必须一致：
+
+- Agent 端（日志所在机器）
+  - `server`：在 `agent/config.local.json` 的 `server` 字段（或 CLI `--server`）
+  - `source`：在 `agent/config.local.json` 的 `source` 字段（或 CLI `--source`）
+- 前端页面（在线源模式）
+  - `在线服务`：填写 Agent 输出里的“在线服务”
+  - `源ID`：填写 Agent 的 `source`（必须与 Agent 完全一致）
+  - `Token`：填写 Agent 输出里的 Token（可选）
+
+建议流程：
+
+1. 先启动 agent（`npm run realtime:agent`）
+2. 复制 agent 控制台输出里的 “front-end paste values”
+3. 在网页“在线源配置”里使用“粘贴 Agent 输出自动填充”
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:
