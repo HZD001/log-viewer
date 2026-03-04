@@ -79,9 +79,10 @@ agent 会自动从日期目录中选择最新且存在的 `collect.log`，目录
 ### 4. 网页使用在线模式
 
 1. 顶部模式切到 `在线源`
-2. 填 `在线服务`（例如 `http://127.0.0.1:8787`）
-3. 填 `源ID`（例如 `prod-worker-1`）
-4. 点 `实时`
+2. 点顶部的 `在线配置`
+3. 在弹层里填 `在线服务`、`源ID`、`Token`（可选）
+4. 或直接粘贴 agent 控制台输出，点击“解析并填充”
+5. 点 `实时`
 
 前端会自动本地记忆在线配置。
 
@@ -93,6 +94,7 @@ agent 会自动从日期目录中选择最新且存在的 `collect.log`，目录
   - `server`：在 `agent/config.local.json` 的 `server` 字段（或 CLI `--server`）
   - `source`：在 `agent/config.local.json` 的 `source` 字段（或 CLI `--source`）
 - 前端页面（在线源模式）
+  - 打开顶部 `在线配置` 弹层
   - `在线服务`：填写 Agent 输出里的“在线服务”
   - `源ID`：填写 Agent 的 `source`（必须与 Agent 完全一致）
   - `Token`：填写 Agent 输出里的 Token（可选）

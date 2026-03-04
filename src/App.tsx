@@ -24,19 +24,11 @@ import {
 } from './utils/storage';
 import type { LogEntry, FilterRule, HighlightRule, LogStats, ColumnConfig } from './types/log';
 import { DEFAULT_COLUMNS } from './types/log';
-import { Upload, Search, Settings, FileText, X, Clock, Play, Pause, Trash2, GripVertical, Cloud, Github, BookOpen } from 'lucide-react';
+import { Upload, Search, Settings, FileText, X, Clock, Play, Pause, Trash2, GripVertical, Cloud, Github, BookOpen, MoreHorizontal } from 'lucide-react';
 import cn from 'classnames';
 
 const SAMPLE_LOGS = '';
 const GITHUB_REPO_URL = (import.meta.env.VITE_GITHUB_REPO as string | undefined) || 'https://github.com/HZD001/log-viewer';
-
-type OpenFilePicker = (options?: {
-  multiple?: boolean;
-}) => Promise<RealtimeFileHandle[]>;
-
-type WindowWithFilePicker = Window & {
-  showOpenFilePicker?: OpenFilePicker;
-};
 
 function trimValue(rawValue: string): string {
   return rawValue.trim().replace(/^[`"' ]+|[`"', ]+$/g, '');
@@ -130,10 +122,10 @@ function App() {
   );
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null);
-  const [showRules, setShowRules] = useState(true);
+  const [rightPanelTab, setRightPanelTab] = useState<'none' | 'rules' | 'detail'>('none');
   const [showAgentGuide, setShowAgentGuide] = useState(false);
-  const [showRemoteConfigHelp, setShowRemoteConfigHelp] = useState(false);
-  const [showAgentPastePanel, setShowAgentPastePanel] = useState(false);
+  const [showRemoteConfigModal, setShowRemoteConfigModal] = useState(false);
+  const [showCompactActions, setShowCompactActions] = useState(false);
   const [agentPasteText, setAgentPasteText] = useState('');
   const [remoteGuideMessage, setRemoteGuideMessage] = useState<string | null>(null);
   const [showStats] = useState(true);
@@ -268,7 +260,14 @@ function App() {
   const handleClearLogs = useCallback(() => {
     clear();
     setEntries([]);
+    setSelectedEntry(null);
+    setRightPanelTab('none');
   }, [clear]);
+
+  const handleSelectEntry = useCallback((entry: LogEntry) => {
+    setSelectedEntry(entry);
+    setRightPanelTab('detail');
+  }, []);
 
   const applyImportedFile = useCallback((file: File, text: string, fileHandle: RealtimeFileHandle | null) => {
     const parsed = parseLogs(text);
@@ -338,40 +337,12 @@ function App() {
       setSourceImportError(
         realtimeMode === 'remote'
           ? '已导入快照文件。当前为在线模式，请点“实时”连接在线源。'
-          : '已导入文件。若要实时跟随，请再点“实时授权”。'
+          : '已导入文件。本地实时授权暂不可用，请使用在线源模式。'
       );
     };
     reader.readAsText(file);
     input.value = '';
   }, [applyImportedFile, isRunning, realtimeMode, stop]);
-
-  const handleRealtimeAuthorize = useCallback(async () => {
-    const picker = (window as WindowWithFilePicker).showOpenFilePicker;
-    if (!picker) {
-      setSourceImportError('当前浏览器不支持实时授权，请使用 Chrome/Edge。');
-      return;
-    }
-
-    try {
-      const [handle] = await picker({ multiple: false });
-      if (!handle) return;
-
-      if (isRunning) {
-        stop();
-      }
-
-      const file = await handle.getFile();
-      const text = await file.text();
-      applyImportedFile(file, text, handle);
-      setSourceImportError(null);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        return;
-      }
-      setSourceImportError('实时授权失败，请换个目录/文件后重试。');
-      console.warn('Failed to pick realtime file:', error);
-    }
-  }, [applyImportedFile, isRunning, stop]);
 
   const realtimeButtonTitle = useMemo(() => {
     if (isRunning) {
@@ -386,10 +357,15 @@ function App() {
     if (sourceFile) {
       return '当前文件为兼容导入模式，无法实时跟随';
     }
-    return '请先选择日志文件';
+    return '本地实时授权暂不可用，请切换在线源模式';
   }, [isRunning, realtimeMode, remoteReady, sourceFileHandle, sourceFile]);
 
   const clearSearch = () => setSearchTerm('');
+
+  const toggleDetailPanel = useCallback(() => {
+    if (!selectedEntry) return;
+    setRightPanelTab((prev) => (prev === 'detail' ? 'none' : 'detail'));
+  }, [selectedEntry]);
 
   const applyAgentPaste = useCallback(() => {
     const parsed = parseAgentPasteValues(agentPasteText);
@@ -408,302 +384,323 @@ function App() {
   }, [agentPasteText, setRemoteSettings]);
 
   useEffect(() => {
-    if (!showAgentGuide) return;
+    if (realtimeMode !== 'remote') {
+      setShowRemoteConfigModal(false);
+      setRemoteGuideMessage(null);
+    }
+    setShowCompactActions(false);
+  }, [realtimeMode]);
+
+  useEffect(() => {
+    if (!showAgentGuide && !showRemoteConfigModal && !showCompactActions) return;
 
     const onKeydown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setShowAgentGuide(false);
+        setShowRemoteConfigModal(false);
+        setShowCompactActions(false);
       }
     };
 
     window.addEventListener('keydown', onKeydown);
     return () => window.removeEventListener('keydown', onKeydown);
-  }, [showAgentGuide]);
+  }, [showAgentGuide, showRemoteConfigModal, showCompactActions]);
 
   return (
     <div className="h-screen flex flex-col bg-gray-100">
-      <header className="bg-white border-b border-gray-200 px-4 py-2 flex items-center gap-3 shrink-0">
-        <div className="flex items-center gap-2 shrink-0">
-          <FileText className="text-blue-600" size={20} />
-          <h1 className="text-base font-semibold text-gray-800">日志审查</h1>
-        </div>
+      <header className="relative bg-white border-b border-gray-200 px-4 py-2.5 shrink-0">
+        <div className="overflow-x-auto">
+          <div className="flex items-center gap-2 min-w-full w-max">
+            <div className="flex items-center gap-2 shrink-0 pr-1">
+              <FileText className="text-blue-600" size={20} />
+              <h1 className="text-base font-semibold text-gray-800">日志审查</h1>
+            </div>
 
-        <div className="flex-1 max-w-xl">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="搜索日志内容..."
-              className="w-full pl-9 pr-8 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            {searchTerm && (
-              <button
-                onClick={clearSearch}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+            <div className="h-8 inline-flex items-center gap-1 px-2.5 bg-gray-100 rounded text-xs shrink-0">
+              <Cloud size={14} className="text-gray-500" />
+              <select
+                value={realtimeMode}
+                onChange={(e) => setRealtimeMode(e.target.value as RealtimeMode)}
+                className="text-xs bg-transparent text-gray-700 focus:outline-none"
+                title="实时来源模式"
               >
-                <X size={14} />
+                <option value="local">本地文件</option>
+                <option value="remote">在线源</option>
+              </select>
+            </div>
+
+            <div className="relative h-8 w-[320px] shrink-0">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="搜索日志内容..."
+                className="h-8 w-full pl-9 pr-8 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              {searchTerm && (
+                <button
+                  onClick={clearSearch}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            <div className="shrink-0">
+              <TimeFilter timeRange={timeRange} onChange={setTimeRange} />
+            </div>
+
+            {realtimeMode === 'remote' && (
+              <button
+                onClick={() => setShowRemoteConfigModal(true)}
+                className={cn(
+                  'h-8 inline-flex items-center px-2.5 text-xs rounded border transition-colors shrink-0',
+                  remoteReady
+                    ? 'border-green-300 text-green-700 bg-green-50 hover:bg-green-100'
+                    : 'border-amber-300 text-amber-700 bg-amber-50 hover:bg-amber-100'
+                )}
+              >
+                在线配置
               </button>
             )}
-          </div>
-        </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="flex items-center gap-1 px-2 py-1.5 bg-gray-100 rounded">
-            <Cloud size={14} className="text-gray-500" />
-            <select
-              value={realtimeMode}
-              onChange={(e) => setRealtimeMode(e.target.value as RealtimeMode)}
-              className="text-xs bg-transparent text-gray-700 focus:outline-none"
-              title="实时来源模式"
-            >
-              <option value="local">本地文件</option>
-              <option value="remote">在线源</option>
-            </select>
-          </div>
+            <label className="h-8 inline-flex items-center gap-1.5 px-2.5 bg-blue-600 text-white text-xs rounded hover:bg-blue-700 cursor-pointer transition-colors shrink-0">
+              <Upload size={14} />
+              <span>{realtimeMode === 'remote' ? '导入快照' : '导入文件'}</span>
+              <input type="file" accept=".log,.txt" onChange={handleFileImport} className="hidden" />
+            </label>
 
-          <TimeFilter timeRange={timeRange} onChange={setTimeRange} />
+            {realtimeMode === 'local' && (
+              <>
+                {/* 实时授权功能暂时下线，保留占位提示 */}
+              <span
+                className="h-8 inline-flex items-center px-2.5 text-xs rounded bg-gray-100 text-gray-500 shrink-0"
+                title="实时授权功能暂不可用"
+              >
+                实时授权暂不可用
+              </span>
+              </>
+            )}
 
-          <label className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-sm rounded hover:bg-blue-700 cursor-pointer transition-colors">
-            <Upload size={16} />
-            <span>{realtimeMode === 'remote' ? '导入快照' : '导入'}</span>
-            <input type="file" accept=".log,.txt" onChange={handleFileImport} className="hidden" />
-          </label>
-
-          {realtimeMode === 'local' && (
             <button
-              onClick={() => { void handleRealtimeAuthorize(); }}
+              onClick={handleToggleRealtime}
               className={cn(
-                "flex items-center gap-1.5 px-3 py-1.5 text-sm rounded transition-colors",
-                sourceFileHandle ? "bg-green-600 text-white hover:bg-green-700" : "bg-amber-100 text-amber-700 hover:bg-amber-200"
+                "h-8 inline-flex items-center gap-1.5 px-2.5 text-xs rounded font-medium transition-colors shrink-0",
+                isRunning
+                  ? "bg-red-100 text-red-700 hover:bg-red-200"
+                  : canStartRealtime
+                    ? "bg-green-100 text-green-700 hover:bg-green-200"
+                    : sourceFile && realtimeMode === 'local'
+                      ? "bg-amber-100 text-amber-700"
+                      : "bg-gray-100 text-gray-400 cursor-not-allowed"
               )}
-              title={sourceImportError || "为当前文件授权实时读取（支持 Chrome/Edge）"}
+              title={realtimeButtonTitle}
+              disabled={!isRunning && !canStartRealtime}
             >
-              <Upload size={16} />
-              <span>{sourceFileHandle ? "已授权实时" : "实时授权"}</span>
+              {isRunning ? <Pause size={14} /> : <Play size={14} />}
+              <span>{isRunning ? "停止" : "实时"}</span>
             </button>
-          )}
 
-          <button
-            onClick={() => setShowRules(!showRules)}
-            className={cn(
-              'flex items-center gap-1.5 px-3 py-1.5 text-sm rounded transition-colors',
-              showRules ? 'bg-gray-200 text-gray-800' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-            )}
-          >
-            <Settings size={16} />
-            <span>规则</span>
-          </button>
+            <label
+              className={cn(
+                "hidden md:inline-flex h-8 items-center gap-1.5 px-2.5 text-xs rounded cursor-pointer transition-colors shrink-0",
+                autoScroll ? "bg-blue-100 text-blue-700" : "bg-gray-100 text-gray-600"
+              )}
+              title="自动滚动到底部"
+            >
+              <input
+                type="checkbox"
+                checked={autoScroll}
+                onChange={(e) => setAutoScroll(e.target.checked)}
+                className="w-3.5 h-3.5"
+              />
+              <span>自动滚动</span>
+            </label>
 
-          {/* 实时按钮 */}
-          <button
-            onClick={handleToggleRealtime}
-            className={cn(
-              "flex items-center gap-1.5 px-3 py-1.5 text-sm rounded font-medium transition-colors",
-              isRunning
-                ? "bg-red-100 text-red-700 hover:bg-red-200"
-                : canStartRealtime
-                  ? "bg-green-100 text-green-700 hover:bg-green-200"
-                  : sourceFile && realtimeMode === 'local'
-                    ? "bg-amber-100 text-amber-700"
-                    : "bg-gray-100 text-gray-400 cursor-not-allowed"
-            )}
-            title={realtimeButtonTitle}
-            disabled={!isRunning && !canStartRealtime}
-          >
-            {isRunning ? <Pause size={16} /> : <Play size={16} />}
-            <span>{isRunning ? "停止" : "实时"}</span>
-          </button>
-          
-          {/* 自动滚动开关 */}
-          <label 
-            className={cn(
-              "flex items-center gap-1.5 px-3 py-1.5 text-sm rounded cursor-pointer transition-colors",
-              autoScroll ? "bg-blue-100 text-blue-700" : "bg-gray-100 text-gray-600"
-            )}
-            title="自动滚动到底部"
-          >
-            <input
-              type="checkbox"
-              checked={autoScroll}
-              onChange={(e) => setAutoScroll(e.target.checked)}
-              className="w-4 h-4"
-            />
-            <span>自动滚动</span>
-          </label>
-          
-          {/* 列配置开关 */}
-          <button
-            onClick={() => setShowColumnConfig(!showColumnConfig)}
-            className={cn(
-              "flex items-center gap-1.5 px-3 py-1.5 text-sm rounded transition-colors",
-              showColumnConfig ? "bg-blue-100 text-blue-700" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-            )}
-          >
-            <GripVertical size={16} />
-            <span>列设置</span>
-          </button>
-          
-          {/* 清空按钮 */}
-          <button
-            onClick={handleClearLogs}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-red-600 bg-red-50 hover:bg-red-100 rounded transition-colors"
-            title="清空日志"
-          >
-            <Trash2 size={16} />
-            <span>清空</span>
-          </button>
+            <button
+              onClick={() => setShowColumnConfig(!showColumnConfig)}
+              className={cn(
+                "hidden md:inline-flex h-8 items-center gap-1.5 px-2.5 text-xs rounded transition-colors shrink-0",
+                showColumnConfig ? "bg-blue-100 text-blue-700" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+              )}
+            >
+              <GripVertical size={14} />
+              <span>列设置</span>
+            </button>
 
-          <button
-            onClick={() => setShowAgentGuide(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded transition-colors"
-            title="查看 Agent 使用教程"
-          >
-            <BookOpen size={16} />
-            <span>Agent教程</span>
-          </button>
+            <button
+              onClick={() => setRightPanelTab((prev) => (prev === 'rules' ? 'none' : 'rules'))}
+              className={cn(
+                'hidden md:inline-flex h-8 items-center gap-1.5 px-2.5 text-xs rounded transition-colors shrink-0',
+                rightPanelTab === 'rules' ? 'bg-indigo-100 text-indigo-700' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              )}
+            >
+              <Settings size={14} />
+              <span>规则面板</span>
+            </button>
 
-          <a
-            href={GITHUB_REPO_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-700 bg-gray-100 hover:bg-gray-200 rounded transition-colors"
-            title="打开 GitHub 仓库"
-          >
-            <Github size={16} />
-            <span>GitHub</span>
-          </a>
+            <button
+              onClick={toggleDetailPanel}
+              disabled={!selectedEntry}
+              className={cn(
+                'hidden md:inline-flex h-8 items-center gap-1.5 px-2.5 text-xs rounded transition-colors shrink-0',
+                !selectedEntry && 'bg-gray-100 text-gray-400 cursor-not-allowed',
+                selectedEntry && rightPanelTab === 'detail' && 'bg-indigo-100 text-indigo-700',
+                selectedEntry && rightPanelTab !== 'detail' && 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              )}
+            >
+              <FileText size={14} />
+              <span>详情面板</span>
+            </button>
+
+            <button
+              onClick={handleClearLogs}
+              className="hidden md:inline-flex h-8 items-center gap-1.5 px-2.5 text-xs text-red-600 bg-red-50 hover:bg-red-100 rounded transition-colors shrink-0"
+              title="清空日志"
+            >
+              <Trash2 size={14} />
+              <span>清空</span>
+            </button>
+
+            <button
+              onClick={() => setShowAgentGuide(true)}
+              className="hidden md:inline-flex h-8 items-center gap-1.5 px-2.5 text-xs text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded transition-colors shrink-0 ml-auto"
+              title="查看在线源教程"
+            >
+              <BookOpen size={14} />
+              <span>在线源教程</span>
+            </button>
+
+            <button
+              onClick={() => setShowCompactActions((prev) => !prev)}
+              className="md:hidden h-8 inline-flex items-center gap-1 px-2.5 text-xs text-gray-700 bg-gray-100 hover:bg-gray-200 rounded transition-colors shrink-0 ml-auto"
+              title="更多操作"
+            >
+              <MoreHorizontal size={14} />
+              <span>更多</span>
+            </button>
+
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="hidden md:inline-flex h-8 items-center gap-1.5 px-2.5 text-xs text-gray-700 bg-gray-100 hover:bg-gray-200 rounded transition-colors shrink-0"
+              title="打开 GitHub 仓库"
+            >
+              <Github size={14} />
+              <span>GitHub</span>
+            </a>
+          </div>
         </div>
+
+        {showCompactActions && (
+          <>
+            <button
+              type="button"
+              className="fixed inset-0 z-40 md:hidden cursor-default"
+              onClick={() => setShowCompactActions(false)}
+              aria-label="关闭更多操作菜单"
+            />
+            <div className="absolute right-4 top-full mt-2 z-50 md:hidden w-56 rounded-lg border border-gray-200 bg-white shadow-lg p-1.5 space-y-1">
+              <button
+                onClick={() => {
+                  setAutoScroll((prev) => !prev);
+                  setShowCompactActions(false);
+                }}
+                className="w-full h-8 px-2 text-left text-xs rounded hover:bg-gray-100 text-gray-700"
+              >
+                自动滚动：{autoScroll ? '开' : '关'}
+              </button>
+              <button
+                onClick={() => {
+                  setShowColumnConfig((prev) => !prev);
+                  setShowCompactActions(false);
+                }}
+                className="w-full h-8 px-2 text-left text-xs rounded hover:bg-gray-100 text-gray-700"
+              >
+                列设置
+              </button>
+              <button
+                onClick={() => {
+                  setRightPanelTab((prev) => (prev === 'rules' ? 'none' : 'rules'));
+                  setShowCompactActions(false);
+                }}
+                className="w-full h-8 px-2 text-left text-xs rounded hover:bg-gray-100 text-gray-700"
+              >
+                规则面板
+              </button>
+              <button
+                onClick={() => {
+                  toggleDetailPanel();
+                  setShowCompactActions(false);
+                }}
+                disabled={!selectedEntry}
+                className={cn(
+                  'w-full h-8 px-2 text-left text-xs rounded',
+                  !selectedEntry && 'text-gray-400 cursor-not-allowed',
+                  selectedEntry && 'hover:bg-gray-100 text-gray-700'
+                )}
+              >
+                详情面板
+              </button>
+              <button
+                onClick={() => {
+                  handleClearLogs();
+                  setShowCompactActions(false);
+                }}
+                className="w-full h-8 px-2 text-left text-xs rounded hover:bg-red-50 text-red-600"
+              >
+                清空
+              </button>
+              <button
+                onClick={() => {
+                  setShowAgentGuide(true);
+                  setShowCompactActions(false);
+                }}
+                className="w-full h-8 px-2 text-left text-xs rounded hover:bg-indigo-50 text-indigo-700"
+              >
+                在线源教程
+              </button>
+              <a
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setShowCompactActions(false)}
+                className="w-full h-8 px-2 inline-flex items-center text-xs rounded hover:bg-gray-100 text-gray-700"
+              >
+                GitHub
+              </a>
+            </div>
+          </>
+        )}
       </header>
 
-      {realtimeMode === 'remote' && (
-        <div className="bg-gray-50 border-b border-gray-200 px-4 py-2 text-xs shrink-0 space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-gray-700">在线源配置</span>
-            <button
-              onClick={() => setShowRemoteConfigHelp((prev) => !prev)}
-              className="px-2 py-1 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-            >
-              {showRemoteConfigHelp ? '收起说明' : '配置说明'}
-            </button>
-            <button
-              onClick={() => setShowAgentPastePanel((prev) => !prev)}
-              className="px-2 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100"
-            >
-              {showAgentPastePanel ? '收起粘贴区' : '粘贴 Agent 输出自动填充'}
-            </button>
-            <span className={cn('text-xs', remoteReady ? 'text-green-600' : 'text-amber-600')}>
-              {remoteReady ? '在线源配置已就绪' : '请填写在线服务和源ID'}
-            </span>
-            {remoteGuideMessage && (
-              <span className="text-xs text-blue-700">{remoteGuideMessage}</span>
-            )}
-          </div>
-
-          <div className="grid gap-2 md:grid-cols-3">
-            <label className="flex flex-col gap-1">
-              <span className="text-gray-500">在线服务</span>
-              <input
-                type="text"
-                value={remoteSettings.serverUrl}
-                onChange={(e) => {
-                  setRemoteGuideMessage(null);
-                  setRemoteSettings(prev => ({ ...prev, serverUrl: e.target.value }));
-                }}
-                placeholder="http://127.0.0.1:8787 或 /api/v1/sources?token=xxx"
-                className="w-full px-2 py-1 border border-gray-300 rounded bg-white text-xs"
-              />
-              <span className="text-[11px] text-gray-400">配置位置：agent/config.local.json 的 server</span>
-            </label>
-
-            <label className="flex flex-col gap-1">
-              <span className="text-gray-500">源ID</span>
-              <input
-                type="text"
-                value={remoteSettings.sourceKey}
-                onChange={(e) => {
-                  setRemoteGuideMessage(null);
-                  setRemoteSettings(prev => ({ ...prev, sourceKey: e.target.value }));
-                }}
-                placeholder="mt-multi-collect"
-                className="w-full px-2 py-1 border border-gray-300 rounded bg-white text-xs"
-              />
-              <span className="text-[11px] text-gray-400">配置位置：agent/config.local.json 的 source（或 --source）</span>
-            </label>
-
-            <label className="flex flex-col gap-1">
-              <span className="text-gray-500">Token（可选）</span>
-              <input
-                type="text"
-                value={remoteSettings.token}
-                onChange={(e) => {
-                  setRemoteGuideMessage(null);
-                  setRemoteSettings(prev => ({ ...prev, token: e.target.value }));
-                }}
-                placeholder="agent 输出的 viewer token"
-                className="w-full px-2 py-1 border border-gray-300 rounded bg-white text-xs"
-              />
-              <span className="text-[11px] text-gray-400">配置位置：agent 启动日志中的 Token 行</span>
-            </label>
-          </div>
-
-          {showRemoteConfigHelp && (
-            <div className="rounded border border-indigo-200 bg-indigo-50/60 px-3 py-2 text-xs text-indigo-900 leading-5">
-              <p><strong>谁来配置源ID：</strong>在日志机器上配置 Agent（`agent/config.local.json` 的 `source` 或 `--source`）。</p>
-              <p><strong>网页里填什么：</strong>在线服务、源ID、Token 三项都填 Agent 启动后打印的“front-end paste values”。</p>
-              <p><strong>匹配规则：</strong>前端“源ID”必须与 Agent 的 `source` 完全一致，否则看不到日志。</p>
-            </div>
-          )}
-
-          {showAgentPastePanel && (
-            <div className="rounded border border-blue-200 bg-blue-50/60 px-3 py-2 space-y-2">
-              <p className="text-xs text-blue-900">粘贴 Agent 控制台输出（支持整段文本或 JSON），点击“解析并填充”。</p>
-              <textarea
-                value={agentPasteText}
-                onChange={(e) => {
-                  setRemoteGuideMessage(null);
-                  setAgentPasteText(e.target.value);
-                }}
-                placeholder={'[agent] front-end paste values:\n[agent]   在线服务: http://127.0.0.1:8787/api/v1/sources?token=xxx\n[agent]   源ID: mt-multi-collect\n[agent]   Token: xxx'}
-                className="w-full min-h-24 px-2 py-1 border border-blue-200 rounded bg-white text-xs font-mono"
-              />
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={applyAgentPaste}
-                  className="px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
-                >
-                  解析并填充
-                </button>
-                <button
-                  onClick={() => {
-                    setAgentPasteText('');
-                    setRemoteGuideMessage(null);
-                  }}
-                  className="px-2.5 py-1 rounded bg-white text-blue-700 border border-blue-300 hover:bg-blue-100"
-                >
-                  清空
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
       {showStats && (
-        <div className="bg-gray-50 border-b border-gray-200 px-4 py-1.5 flex items-center gap-4 text-xs shrink-0">
-          <div className="flex items-center gap-1.5">
-            <span className="text-gray-500">模式:</span>
-            <span className="font-medium">{realtimeMode === 'remote' ? '在线源' : '本地文件'}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-gray-500">总日志:</span>
-            <span className="font-semibold">{stats.total.toLocaleString()}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-gray-500">已过滤:</span>
-            <span className="font-semibold text-blue-600">{stats.filtered.toLocaleString()}</span>
-          </div>
+        <div className="bg-gray-50 border-b border-gray-200 px-4 py-1.5 flex flex-wrap items-center gap-2 text-xs shrink-0">
+          <span className="px-2 py-0.5 rounded bg-white border border-gray-200 text-gray-700">
+            模式：{realtimeMode === 'remote' ? '在线源' : '本地文件'}
+          </span>
+          <span className="px-2 py-0.5 rounded bg-white border border-gray-200 text-gray-700">
+            总日志：<strong>{stats.total.toLocaleString()}</strong>
+          </span>
+          <span className="px-2 py-0.5 rounded bg-white border border-gray-200 text-blue-700">
+            已过滤：<strong>{stats.filtered.toLocaleString()}</strong>
+          </span>
+          {realtimeMode === 'remote' && (
+            <button
+              onClick={() => setShowRemoteConfigModal(true)}
+              className={cn(
+                'px-2 py-0.5 rounded border',
+                remoteReady
+                  ? 'border-green-300 text-green-700 bg-green-50'
+                  : 'border-amber-300 text-amber-700 bg-amber-50'
+              )}
+            >
+              {remoteReady ? '在线配置已完成' : '在线配置待完善'}
+            </button>
+          )}
           {isRunning && (
             <div className="flex items-center gap-1.5">
               <span className="relative flex h-2 w-2">
@@ -723,13 +720,12 @@ function App() {
             </div>
           )}
           {Object.entries(stats.byLevel).slice(0, 5).map(([level, count]) => (
-            <div key={level} className="flex items-center gap-1">
-              <span className="text-gray-500">{level}:</span>
-              <span className="font-semibold">{count}</span>
-            </div>
+            <span key={level} className="text-gray-600">
+              {level}:{count}
+            </span>
           ))}
           {sourceImportError && (
-            <div className="text-amber-700 truncate" title={sourceImportError}>
+            <div className="text-amber-700 truncate max-w-[50vw]" title={sourceImportError}>
               {sourceImportError}
             </div>
           )}
@@ -742,7 +738,7 @@ function App() {
             entries={filteredEntries}
             highlightRules={highlightRules}
             selectedId={selectedEntry?.id || null}
-            onSelect={setSelectedEntry}
+            onSelect={handleSelectEntry}
             searchTerm={searchTerm}
             columns={columns}
             onColumnsChange={setColumns}
@@ -752,25 +748,188 @@ function App() {
           />
         </div>
 
-        {showRules && (
-          <div className="w-80 shrink-0">
-            <RulePanel
-              entries={entries}
-              filterRules={filterRules}
-              highlightRules={highlightRules}
-              onFilterRulesChange={handleFilterRulesChange}
-              onHighlightRulesChange={handleHighlightRulesChange}
-            />
-          </div>
-        )}
+        <div
+          className={cn(
+            'shrink-0 border-l border-gray-200 bg-white transition-all duration-200',
+            rightPanelTab === 'none' ? 'w-0 overflow-hidden' : 'w-[92vw] md:w-[360px]'
+          )}
+        >
+          {rightPanelTab !== 'none' && (
+            <div className="h-full min-h-0 flex flex-col">
+              <div className="h-10 px-2 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => setRightPanelTab('rules')}
+                    className={cn(
+                      'px-2 py-1 rounded text-xs',
+                      rightPanelTab === 'rules' ? 'bg-white text-indigo-700 border border-indigo-200' : 'text-gray-600 hover:bg-white'
+                    )}
+                  >
+                    规则
+                  </button>
+                  <button
+                    onClick={() => selectedEntry && setRightPanelTab('detail')}
+                    disabled={!selectedEntry}
+                    className={cn(
+                      'px-2 py-1 rounded text-xs',
+                      !selectedEntry && 'text-gray-400 cursor-not-allowed',
+                      selectedEntry && rightPanelTab === 'detail' && 'bg-white text-indigo-700 border border-indigo-200',
+                      selectedEntry && rightPanelTab !== 'detail' && 'text-gray-600 hover:bg-white'
+                    )}
+                  >
+                    详情
+                  </button>
+                </div>
+                <button
+                  onClick={() => setRightPanelTab('none')}
+                  className="p-1 rounded text-gray-500 hover:text-gray-700 hover:bg-white"
+                  title="关闭侧栏"
+                >
+                  <X size={14} />
+                </button>
+              </div>
 
-        <div className={cn(
-          'shrink-0 border-l border-gray-200 transition-all duration-300',
-          selectedEntry ? 'w-80' : 'w-0 overflow-hidden'
-        )}>
-          <LogDetail entry={selectedEntry} onClose={() => setSelectedEntry(null)} />
+              <div className="flex-1 min-h-0">
+                {rightPanelTab === 'rules' ? (
+                  <RulePanel
+                    entries={entries}
+                    filterRules={filterRules}
+                    highlightRules={highlightRules}
+                    onFilterRulesChange={handleFilterRulesChange}
+                    onHighlightRulesChange={handleHighlightRulesChange}
+                  />
+                ) : (
+                  <LogDetail
+                    entry={selectedEntry}
+                    onClose={() => {
+                      setSelectedEntry(null);
+                      setRightPanelTab('none');
+                    }}
+                  />
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
+
+      {showRemoteConfigModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setShowRemoteConfigModal(false)}>
+          <div
+            className="w-full max-w-2xl max-h-[85vh] overflow-auto bg-white rounded-lg shadow-xl border border-gray-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 bg-white border-b border-gray-200 px-5 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Cloud size={16} className="text-blue-600" />
+                <h2 className="text-base font-semibold text-gray-800">在线源配置</h2>
+              </div>
+              <button
+                onClick={() => setShowRemoteConfigModal(false)}
+                className="p-1.5 rounded text-gray-500 hover:text-gray-700 hover:bg-gray-100"
+                aria-label="关闭在线源配置"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 space-y-4 text-sm text-gray-700 leading-6">
+              <div className="rounded border border-indigo-200 bg-indigo-50/60 px-3 py-2 text-xs text-indigo-900 leading-5">
+                <p><strong>配置位置：</strong>日志机器上的 <code>agent/config.local.json</code> 里配置 <code>server</code> 和 <code>source</code>。</p>
+                <p><strong>页面填写：</strong>把 Agent 启动后打印的 “front-end paste values” 填到下面。</p>
+                <p><strong>关键规则：</strong>前端的源ID必须与 Agent 的 <code>source</code> 完全一致。</p>
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-gray-600">在线服务</span>
+                  <input
+                    type="text"
+                    value={remoteSettings.serverUrl}
+                    onChange={(e) => {
+                      setRemoteGuideMessage(null);
+                      setRemoteSettings((prev) => ({ ...prev, serverUrl: e.target.value }));
+                    }}
+                    placeholder="http://127.0.0.1:8787 或 /api/v1/sources?token=xxx"
+                    className="w-full px-2 py-1.5 border border-gray-300 rounded bg-white text-xs"
+                  />
+                  <span className="text-[11px] text-gray-400">来源：agent/config.local.json 的 server</span>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-gray-600">源ID</span>
+                  <input
+                    type="text"
+                    value={remoteSettings.sourceKey}
+                    onChange={(e) => {
+                      setRemoteGuideMessage(null);
+                      setRemoteSettings((prev) => ({ ...prev, sourceKey: e.target.value }));
+                    }}
+                    placeholder="mt-multi-collect"
+                    className="w-full px-2 py-1.5 border border-gray-300 rounded bg-white text-xs"
+                  />
+                  <span className="text-[11px] text-gray-400">来源：agent/config.local.json 的 source（或 --source）</span>
+                </label>
+
+                <label className="flex flex-col gap-1 md:col-span-2">
+                  <span className="text-gray-600">Token（可选）</span>
+                  <input
+                    type="text"
+                    value={remoteSettings.token}
+                    onChange={(e) => {
+                      setRemoteGuideMessage(null);
+                      setRemoteSettings((prev) => ({ ...prev, token: e.target.value }));
+                    }}
+                    placeholder="agent 输出的 viewer token"
+                    className="w-full px-2 py-1.5 border border-gray-300 rounded bg-white text-xs"
+                  />
+                  <span className="text-[11px] text-gray-400">来源：agent 启动日志里的 Token 行</span>
+                </label>
+              </div>
+
+              <div className="rounded border border-blue-200 bg-blue-50/60 px-3 py-2 space-y-2">
+                <p className="text-xs text-blue-900">粘贴 Agent 控制台输出（整段文本或 JSON），自动解析填充：</p>
+                <textarea
+                  value={agentPasteText}
+                  onChange={(e) => {
+                    setRemoteGuideMessage(null);
+                    setAgentPasteText(e.target.value);
+                  }}
+                  placeholder={'[agent] front-end paste values:\n[agent]   在线服务: http://127.0.0.1:8787/api/v1/sources?token=xxx\n[agent]   源ID: mt-multi-collect\n[agent]   Token: xxx'}
+                  className="w-full min-h-24 px-2 py-1 border border-blue-200 rounded bg-white text-xs font-mono"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={applyAgentPaste}
+                    className="px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 text-xs"
+                  >
+                    解析并填充
+                  </button>
+                  <button
+                    onClick={() => {
+                      setAgentPasteText('');
+                      setRemoteGuideMessage(null);
+                    }}
+                    className="px-2.5 py-1 rounded bg-white text-blue-700 border border-blue-300 hover:bg-blue-100 text-xs"
+                  >
+                    清空粘贴区
+                  </button>
+                  {remoteGuideMessage && <span className="text-xs text-blue-700">{remoteGuideMessage}</span>}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end">
+                <button
+                  onClick={() => setShowRemoteConfigModal(false)}
+                  className="px-3 py-1.5 rounded bg-gray-800 text-white hover:bg-black text-xs"
+                >
+                  完成
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showAgentGuide && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setShowAgentGuide(false)}>
@@ -781,7 +940,7 @@ function App() {
             <div className="sticky top-0 bg-white border-b border-gray-200 px-5 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <BookOpen size={18} className="text-indigo-600" />
-                <h2 className="text-base font-semibold text-gray-800">Agent 使用教程</h2>
+                <h2 className="text-base font-semibold text-gray-800">在线源教程</h2>
               </div>
               <button
                 onClick={() => setShowAgentGuide(false)}

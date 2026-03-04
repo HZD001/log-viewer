@@ -98,13 +98,13 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
       <button
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
-          'flex items-center gap-2 px-3 py-1.5 rounded-lg border text-sm transition-colors',
+          'h-8 inline-flex items-center gap-1.5 px-2.5 rounded border text-xs transition-colors',
           timeRange.enabled
             ? 'bg-blue-50 border-blue-300 text-blue-700'
             : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
         )}
       >
-        <Calendar size={16} />
+        <Calendar size={14} />
         <span className="max-w-[200px] truncate">{getDisplayText()}</span>
         <ChevronDown size={14} className={cn('transition-transform', isOpen && 'rotate-180')} />
       </button>
