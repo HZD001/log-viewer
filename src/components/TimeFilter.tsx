@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Calendar, X, ChevronDown } from 'lucide-react';
 import cn from 'classnames';
 
@@ -28,6 +28,8 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [startStr, setStartStr] = useState('');
   const [endStr, setEndStr] = useState('');
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const [dropdownPos, setDropdownPos] = useState({ top: 0, left: 0 });
 
   const dateToInput = (date: Date | null): string => {
     if (!date) return '';
@@ -49,6 +51,33 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
     setStartStr(dateToInput(timeRange.start));
     setEndStr(dateToInput(timeRange.end));
   }, [timeRange]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const updateDropdownPosition = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const panelWidth = 320;
+      const gap = 8;
+      const nextLeft = Math.min(
+        Math.max(gap, rect.left),
+        Math.max(gap, window.innerWidth - panelWidth - gap)
+      );
+      setDropdownPos({
+        top: rect.bottom + gap,
+        left: nextLeft,
+      });
+    };
+
+    updateDropdownPosition();
+    window.addEventListener('resize', updateDropdownPosition);
+    window.addEventListener('scroll', updateDropdownPosition, true);
+    return () => {
+      window.removeEventListener('resize', updateDropdownPosition);
+      window.removeEventListener('scroll', updateDropdownPosition, true);
+    };
+  }, [isOpen]);
 
   const handleStartChange = (value: string) => {
     setStartStr(value);
@@ -96,6 +125,7 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
           'h-8 inline-flex items-center gap-1.5 px-2.5 rounded border text-xs transition-colors',
@@ -113,7 +143,10 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
         <>
           <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
           
-          <div className="absolute top-full left-0 mt-1 w-80 bg-white rounded-lg shadow-lg border border-gray-200 z-50 overflow-hidden">
+          <div
+            className="fixed w-80 bg-white rounded-lg shadow-lg border border-gray-200 z-50 overflow-hidden"
+            style={{ top: `${dropdownPos.top}px`, left: `${dropdownPos.left}px` }}
+          >
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
               <span className="font-medium text-gray-800">时间筛选</span>
               <label className="flex items-center gap-2 cursor-pointer">

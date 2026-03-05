@@ -744,6 +744,7 @@ function App() {
             onColumnsChange={setColumns}
             onResetColumns={handleResetColumns}
             autoScroll={autoScroll}
+            onAutoScrollChange={setAutoScroll}
             showColumnConfig={showColumnConfig}
           />
         </div>

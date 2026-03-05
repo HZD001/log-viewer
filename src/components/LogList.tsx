@@ -16,6 +16,7 @@ interface LogListProps {
   onColumnsChange: (cols: ColumnConfig[] | ((prev: ColumnConfig[]) => ColumnConfig[])) => void;
   onResetColumns: () => void;
   autoScroll: boolean;
+  onAutoScrollChange?: (enabled: boolean) => void;
   showColumnConfig: boolean;
 }
 
@@ -39,6 +40,7 @@ export function LogList({
   onColumnsChange,
   onResetColumns,
   autoScroll,
+  onAutoScrollChange,
   showColumnConfig,
 }: LogListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
@@ -112,13 +114,17 @@ export function LogList({
 
       const { scrollTop, scrollHeight, clientHeight } = element;
       const nextIsAtBottom = scrollHeight - scrollTop - clientHeight < 24;
-      setIsAtBottom((prev) => (prev === nextIsAtBottom ? prev : nextIsAtBottom));
+      setIsAtBottom((prev) => {
+        if (prev === nextIsAtBottom) return prev;
+        onAutoScrollChange?.(nextIsAtBottom);
+        return nextIsAtBottom;
+      });
     };
 
     handleScroll();
     element.addEventListener('scroll', handleScroll);
     return () => element.removeEventListener('scroll', handleScroll);
-  }, [entries.length]);
+  }, [entries.length, onAutoScrollChange]);
 
   useEffect(() => {
     const element = parentRef.current;
@@ -183,13 +189,13 @@ export function LogList({
               backgroundColor: getLevelBgColor(entry.level),
             }}
           >
-            {entry.level}
+            {highlightText(entry.level, searchTerm)}
           </span>
         );
       case 'service':
         return (
           <span className="text-purple-700 truncate" title={entry.service}>
-            {entry.service}
+            {highlightText(entry.service, searchTerm)}
           </span>
         );
       case 'message':
@@ -202,7 +208,7 @@ export function LogList({
         const value = col.fieldName ? entry.fields[col.fieldName] : '';
         return (
           <span className="text-gray-700 truncate" title={value}>
-            {value || '-'}
+            {value ? highlightText(value, searchTerm) : '-'}
           </span>
         );
       }
@@ -427,12 +433,13 @@ export function LogList({
           </div>
         </div>
 
-        {autoScroll && !isAtBottom && (
+        {!isAtBottom && (
           <div className="absolute bottom-4 right-4 z-20 pointer-events-none">
             <button
               onClick={() => {
                 scrollToBottom();
                 setIsAtBottom(true);
+                onAutoScrollChange?.(true);
               }}
               className="pointer-events-auto px-3 py-1.5 bg-blue-600 text-white text-xs rounded shadow-lg hover:bg-blue-700 transition-colors"
             >
