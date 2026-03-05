@@ -103,28 +103,39 @@ export function LogList({
     return { resolvedColumns: nextColumns, tableWidth: tableViewportWidth };
   }, [enabledColumns, autoFitColumns, tableViewportWidth]);
 
-  // 检测用户滚动
+  // 检测用户滚动位置（仅更新 isAtBottom 状态，不改变 autoScroll）
   useEffect(() => {
     const element = parentRef.current;
     if (!element) return;
 
-    const handleScroll = () => {
-      const nextScrollLeft = element.scrollLeft;
-      setHorizontalScrollLeft((prev) => (prev === nextScrollLeft ? prev : nextScrollLeft));
+    let rafId: number | null = null;
+    let lastScrollLeft = element.scrollLeft;
 
-      const { scrollTop, scrollHeight, clientHeight } = element;
-      const nextIsAtBottom = scrollHeight - scrollTop - clientHeight < 24;
-      setIsAtBottom((prev) => {
-        if (prev === nextIsAtBottom) return prev;
-        onAutoScrollChange?.(nextIsAtBottom);
-        return nextIsAtBottom;
+    const handleScroll = () => {
+      if (rafId !== null) return;
+
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+
+        const nextScrollLeft = element.scrollLeft;
+        if (lastScrollLeft !== nextScrollLeft) {
+          lastScrollLeft = nextScrollLeft;
+          setHorizontalScrollLeft(nextScrollLeft);
+        }
+
+        const { scrollTop, scrollHeight, clientHeight } = element;
+        const nextIsAtBottom = scrollHeight - scrollTop - clientHeight < 24;
+        setIsAtBottom((prev) => (prev === nextIsAtBottom ? prev : nextIsAtBottom));
       });
     };
 
     handleScroll();
-    element.addEventListener('scroll', handleScroll);
-    return () => element.removeEventListener('scroll', handleScroll);
-  }, [entries.length, onAutoScrollChange]);
+    element.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      element.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [entries.length]);
 
   useEffect(() => {
     const element = parentRef.current;
@@ -148,11 +159,11 @@ export function LogList({
     virtualizer.scrollToIndex(entries.length - 1, { align: 'end' });
   }, [entries.length, virtualizer]);
 
-  // 自动滚动到底部（仅当用户在底部附近）
+  // 自动滚动到底部（开启时始终滚动）
   useEffect(() => {
-    if (!autoScroll || !isAtBottom || entries.length === 0) return;
+    if (!autoScroll || entries.length === 0) return;
     scrollToBottom();
-  }, [entries.length, autoScroll, isAtBottom, scrollToBottom]);
+  }, [entries.length, autoScroll, scrollToBottom]);
 
   // 当手动开启自动滚动时，滚动到底部
   useEffect(() => {
@@ -433,20 +444,33 @@ export function LogList({
           </div>
         </div>
 
-        {!isAtBottom && (
-          <div className="absolute bottom-4 right-4 z-20 pointer-events-none">
+        <div className="absolute bottom-4 right-4 z-20 pointer-events-none flex flex-col gap-2">
+          <button
+            onClick={() => {
+              onAutoScrollChange?.(!autoScroll);
+              if (!autoScroll) {
+                scrollToBottom();
+                setIsAtBottom(true);
+              }
+            }}
+            className={`pointer-events-auto px-3 py-1.5 text-white text-xs rounded shadow-lg transition-colors ${
+              autoScroll ? 'bg-green-600 hover:bg-green-700' : 'bg-gray-600 hover:bg-gray-700'
+            }`}
+          >
+            {autoScroll ? '✓ 自动滚动' : '自动滚动'}
+          </button>
+          {!isAtBottom && (
             <button
               onClick={() => {
                 scrollToBottom();
                 setIsAtBottom(true);
-                onAutoScrollChange?.(true);
               }}
               className="pointer-events-auto px-3 py-1.5 bg-blue-600 text-white text-xs rounded shadow-lg hover:bg-blue-700 transition-colors"
             >
               滚动到底部
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
