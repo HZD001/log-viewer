@@ -8,6 +8,7 @@ const FILTER_RULES_STORAGE_KEY = 'log-viewer-filter-rules-v1';
 const HIGHLIGHT_RULES_STORAGE_KEY = 'log-viewer-highlight-rules-v1';
 const REALTIME_MODE_STORAGE_KEY = 'log-viewer-realtime-mode-v1';
 const REMOTE_SOURCE_STORAGE_KEY = 'log-viewer-remote-source-v1';
+const RIGHT_PANEL_WIDTH_STORAGE_KEY = 'log-viewer-right-panel-width-v1';
 
 export type RealtimeMode = 'local' | 'remote';
 
@@ -15,6 +16,24 @@ export interface RemoteSourceSettings {
   serverUrl: string;
   sourceKey: string;
   token: string;
+}
+
+export function saveRightPanelWidth(width: number): void {
+  try {
+    localStorage.setItem(RIGHT_PANEL_WIDTH_STORAGE_KEY, String(Math.round(width)));
+  } catch (e) {
+    console.warn('Failed to save right panel width:', e);
+  }
+}
+
+export function loadRightPanelWidth(): number | null {
+  try {
+    const value = Number(localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY));
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch (e) {
+    console.warn('Failed to load right panel width:', e);
+    return null;
+  }
 }
 
 export function saveColumns(columns: ColumnConfig[]): void {

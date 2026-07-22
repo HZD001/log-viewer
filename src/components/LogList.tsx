@@ -48,6 +48,8 @@ export function LogList({
   const [horizontalScrollLeft, setHorizontalScrollLeft] = useState(0);
   const [tableViewportWidth, setTableViewportWidth] = useState(0);
   const [autoFitColumns, setAutoFitColumns] = useState(true);
+  const [resizingColumnId, setResizingColumnId] = useState<string | null>(null);
+  const columnResizeRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null);
 
   const virtualizer = useVirtualizer({
     count: entries.length,
@@ -250,11 +252,53 @@ export function LogList({
     ));
   };
 
-  const resizeColumn = (colId: string, newWidth: number) => {
-    onColumnsChange(columns.map(c => 
+  const resizeColumn = useCallback((colId: string, newWidth: number) => {
+    onColumnsChange(currentColumns => currentColumns.map(c =>
       c.id === colId ? { ...c, width: Math.max(MIN_COLUMN_WIDTH, newWidth) } : c
     ));
-  };
+  }, [onColumnsChange]);
+
+  const handleColumnResizeStart = useCallback((event: React.PointerEvent<HTMLDivElement>, col: ColumnConfig & { renderWidth: number }) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    columnResizeRef.current = { id: col.id, startX: event.clientX, startWidth: col.renderWidth };
+    setResizingColumnId(col.id);
+  }, []);
+
+  const handleColumnResizeKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>, col: ColumnConfig & { renderWidth: number }) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const direction = event.key === 'ArrowRight' ? 1 : -1;
+    resizeColumn(col.id, col.renderWidth + direction * 20);
+  }, [resizeColumn]);
+
+  useEffect(() => {
+    if (!resizingColumnId) return;
+
+    const handlePointerMove = (event: PointerEvent) => {
+      const resize = columnResizeRef.current;
+      if (!resize) return;
+      resizeColumn(resize.id, resize.startWidth + event.clientX - resize.startX);
+    };
+
+    const handlePointerUp = () => {
+      columnResizeRef.current = null;
+      setResizingColumnId(null);
+    };
+
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+
+    return () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [resizingColumnId, resizeColumn]);
 
   if (entries.length === 0) {
     return (
@@ -279,10 +323,10 @@ export function LogList({
           {resolvedColumns.map((col) => (
             <div
               key={col.id}
-              className="flex items-center px-2 py-1.5 border-r border-gray-200 shrink-0 overflow-hidden"
+              className="relative flex items-center px-2 py-1.5 border-r border-gray-200 shrink-0 overflow-visible"
               style={{ width: col.renderWidth }}
             >
-              <span className="truncate">{col.label}</span>
+              <span className="min-w-0 flex-1 truncate">{col.label}</span>
               {col.type === 'field' && (
                 <button
                   onClick={() => removeColumn(col.id)}
@@ -291,6 +335,23 @@ export function LogList({
                   <X size={10} />
                 </button>
               )}
+              <div
+                role="separator"
+                aria-label={`调整${col.label}列宽`}
+                aria-orientation="vertical"
+                aria-valuemin={MIN_COLUMN_WIDTH}
+                aria-valuenow={Math.round(col.renderWidth)}
+                tabIndex={0}
+                onPointerDown={(event) => handleColumnResizeStart(event, col)}
+                onKeyDown={(event) => handleColumnResizeKeyDown(event, col)}
+                className={cn(
+                  'group absolute inset-y-0 -right-1 z-10 hidden w-2 cursor-col-resize items-center justify-center outline-none focus:bg-blue-50 md:flex',
+                  resizingColumnId === col.id && 'bg-blue-50'
+                )}
+                title="拖动调整列宽"
+              >
+                <span className="h-5 w-0.5 rounded-full bg-gray-300 opacity-0 transition-opacity group-hover:opacity-100 group-active:bg-blue-500" />
+              </div>
             </div>
           ))}
         </div>
@@ -382,7 +443,7 @@ export function LogList({
                     onChange={(e) => resizeColumn(col.id, parseInt(e.target.value) || MIN_COLUMN_WIDTH)}
                     className="w-14 px-1 py-0.5 border border-gray-300 rounded text-xs"
                     min={MIN_COLUMN_WIDTH}
-                    max={800}
+                    max={1600}
                   />
                   <span className="text-gray-400">px</span>
                 </div>

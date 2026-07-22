@@ -17,6 +17,8 @@ import {
   saveHighlightRules,
   loadRealtimeMode,
   saveRealtimeMode,
+  loadRightPanelWidth,
+  saveRightPanelWidth,
   loadRemoteSourceSettings,
   saveRemoteSourceSettings,
   type RealtimeMode,
@@ -29,6 +31,14 @@ import cn from 'classnames';
 
 const SAMPLE_LOGS = '';
 const GITHUB_REPO_URL = (import.meta.env.VITE_GITHUB_REPO as string | undefined) || 'https://github.com/HZD001/log-viewer';
+const DEFAULT_RIGHT_PANEL_WIDTH = 360;
+const MIN_RIGHT_PANEL_WIDTH = 280;
+const MAX_RIGHT_PANEL_WIDTH = 1000;
+
+function clampRightPanelWidth(width: number): number {
+  const viewportMax = Math.max(MIN_RIGHT_PANEL_WIDTH, Math.min(MAX_RIGHT_PANEL_WIDTH, window.innerWidth - 320));
+  return Math.min(viewportMax, Math.max(MIN_RIGHT_PANEL_WIDTH, Math.round(width)));
+}
 
 function trimValue(rawValue: string): string {
   return rawValue.trim().replace(/^[`"' ]+|[`"', ]+$/g, '');
@@ -123,6 +133,12 @@ function App() {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null);
   const [rightPanelTab, setRightPanelTab] = useState<'none' | 'rules' | 'detail'>('none');
+  const [rightPanelWidth, setRightPanelWidth] = useState(() =>
+    clampRightPanelWidth(loadRightPanelWidth() ?? DEFAULT_RIGHT_PANEL_WIDTH)
+  );
+  const [isResizingRightPanel, setIsResizingRightPanel] = useState(false);
+  const rightPanelWidthRef = useRef(rightPanelWidth);
+  const resizingRightPanelRef = useRef(false);
   const [showAgentGuide, setShowAgentGuide] = useState(false);
   const [showRemoteConfigModal, setShowRemoteConfigModal] = useState(false);
   const [showCompactActions, setShowCompactActions] = useState(false);
@@ -369,6 +385,53 @@ function App() {
     if (!selectedEntry) return;
     setRightPanelTab((prev) => (prev === 'detail' ? 'none' : 'detail'));
   }, [selectedEntry]);
+
+  const handleRightPanelResizeStart = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.preventDefault();
+    resizingRightPanelRef.current = true;
+    setIsResizingRightPanel(true);
+  }, []);
+
+  const handleRightPanelResizeKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const direction = event.key === 'ArrowLeft' ? 1 : -1;
+    const nextWidth = clampRightPanelWidth(rightPanelWidthRef.current + direction * 20);
+    rightPanelWidthRef.current = nextWidth;
+    setRightPanelWidth(nextWidth);
+    saveRightPanelWidth(nextWidth);
+  }, []);
+
+  useEffect(() => {
+    if (!isResizingRightPanel) return;
+
+    const handlePointerMove = (event: PointerEvent) => {
+      if (!resizingRightPanelRef.current) return;
+      const nextWidth = clampRightPanelWidth(window.innerWidth - event.clientX);
+      rightPanelWidthRef.current = nextWidth;
+      setRightPanelWidth(nextWidth);
+    };
+
+    const handlePointerUp = () => {
+      if (!resizingRightPanelRef.current) return;
+      resizingRightPanelRef.current = false;
+      saveRightPanelWidth(rightPanelWidthRef.current);
+      setIsResizingRightPanel(false);
+    };
+
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+
+    return () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [isResizingRightPanel]);
 
   const applyAgentPaste = useCallback(() => {
     const parsed = parseAgentPasteValues(agentPasteText);
@@ -754,12 +817,29 @@ function App() {
 
         <div
           className={cn(
-            'shrink-0 border-l border-gray-200 bg-white transition-all duration-200',
-            rightPanelTab === 'none' ? 'w-0 overflow-hidden' : 'w-[92vw] md:w-[360px]'
+            'relative shrink-0 border-l border-gray-200 bg-white',
+            !isResizingRightPanel && 'transition-all duration-200',
+            rightPanelTab === 'none' ? 'w-0 overflow-hidden' : 'w-[92vw] md:w-[var(--right-panel-width)]'
           )}
+          style={{ '--right-panel-width': `${rightPanelWidth}px` } as React.CSSProperties}
         >
           {rightPanelTab !== 'none' && (
             <div className="h-full min-h-0 flex flex-col">
+              <div
+                role="separator"
+                aria-label="调整右侧面板宽度"
+                aria-orientation="vertical"
+                aria-valuemin={MIN_RIGHT_PANEL_WIDTH}
+                aria-valuemax={clampRightPanelWidth(MAX_RIGHT_PANEL_WIDTH)}
+                aria-valuenow={rightPanelWidth}
+                tabIndex={0}
+                onPointerDown={handleRightPanelResizeStart}
+                onKeyDown={handleRightPanelResizeKeyDown}
+                className="group absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize items-center justify-center outline-none focus:bg-blue-50 md:flex"
+                title="拖动调整侧栏宽度"
+              >
+                <span className="h-10 w-0.5 rounded-full bg-gray-300 opacity-0 transition-opacity group-hover:opacity-100 group-active:bg-blue-500" />
+              </div>
               <div className="h-10 px-2 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
                 <div className="flex items-center gap-1">
                   <button
