@@ -278,6 +278,7 @@ function App() {
     setEntries(parsed);
     setSelectedEntry(null);
     setTimeRange({ start: null, end: null, enabled: false });
+    return parsed.length;
   }, []);
 
   const filteredEntries = useMemo(() => {
@@ -333,11 +334,13 @@ function App() {
     const reader = new FileReader();
     reader.onload = (e) => {
       const text = String(e.target?.result ?? '');
-      applyImportedFile(file, text, null);
+      const parsedCount = applyImportedFile(file, text, null);
       setSourceImportError(
-        realtimeMode === 'remote'
-          ? '已导入快照文件。当前为在线模式，请点“实时”连接在线源。'
-          : '已导入文件。本地实时授权暂不可用，请使用在线源模式。'
+        parsedCount === 0
+          ? '文件读取成功，但未识别到可解析的日志记录。'
+          : realtimeMode === 'remote'
+            ? `已导入 ${parsedCount} 条快照日志。当前为在线模式，请点“实时”连接在线源。`
+            : `已导入 ${parsedCount} 条日志。本地实时授权暂不可用，请使用在线源模式。`
       );
     };
     reader.readAsText(file);

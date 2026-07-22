@@ -59,16 +59,16 @@ function sanitizeLines(lines) {
   if (!Array.isArray(lines)) return [];
   return lines
     .filter((line) => typeof line === 'string')
-    .map((line) => line.trim())
-    .filter(Boolean);
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => Boolean(line.trim()));
 }
 
 function parseChunk(chunk) {
   if (typeof chunk !== 'string') return [];
   return chunk
     .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => Boolean(line.trim()));
 }
 
 function extractToken(req, url, bodyToken) {

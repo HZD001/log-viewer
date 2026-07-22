@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { LogEntry } from '../types/log';
-import { parseLogLine, parseLogs } from '../utils/logParser';
+import { appendLogLines, parseLogs } from '../utils/logParser';
 
 export interface RealtimeConfig {
   enabled: boolean;
@@ -28,26 +28,16 @@ export interface RealtimeSource {
   seedCursor: number;
 }
 
-function parseChunkToEntries(chunk: string, carry: string): { entries: LogEntry[]; nextCarry: string } {
+function splitCompleteLines(chunk: string, carry: string): { lines: string[]; nextCarry: string } {
   if (!chunk) {
-    return { entries: [], nextCarry: carry };
+    return { lines: [], nextCarry: carry };
   }
 
   const merged = `${carry}${chunk}`;
   const lines = merged.split(/\r?\n/);
   const endsWithBreak = /\r?\n$/.test(merged);
   const nextCarry = endsWithBreak ? '' : (lines.pop() ?? '');
-  const entries: LogEntry[] = [];
-
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    const entry = parseLogLine(line);
-    if (entry) {
-      entries.push(entry);
-    }
-  }
-
-  return { entries, nextCarry };
+  return { lines, nextCarry };
 }
 
 function normalizeServerUrl(rawUrl: string): string {
@@ -114,8 +104,8 @@ interface ParsedRemoteEvent {
 function parseRemoteEvent(payload: string): ParsedRemoteEvent {
   const fallbackLines = payload
     .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => Boolean(line.trim()));
 
   if (!payload.trim()) {
     return { lines: [], replay: false };
@@ -139,20 +129,20 @@ function parseRemoteEvent(payload: string): ParsedRemoteEvent {
     if (Array.isArray(message.lines)) {
       const lines = message.lines
         .filter((line): line is string => typeof line === 'string')
-        .map((line) => line.trim())
-        .filter(Boolean);
+        .map((line) => line.replace(/\r$/, ''))
+        .filter((line) => Boolean(line.trim()));
       return { lines, replay };
     }
 
     if (typeof message.line === 'string' && message.line.trim()) {
-      return { lines: [message.line.trim()], replay };
+      return { lines: [message.line.replace(/\r$/, '')], replay };
     }
 
     if (typeof message.chunk === 'string') {
       const lines = message.chunk
         .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
+        .map((line) => line.replace(/\r$/, ''))
+        .filter((line) => Boolean(line.trim()));
       return { lines, replay };
     }
   } catch {
@@ -182,13 +172,12 @@ export function useRealtimeLogs(
     sourceRef.current = source;
   }, [source]);
 
-  const pushEntries = useCallback((newEntries: LogEntry[]) => {
-    if (newEntries.length === 0) return;
+  const applyLines = useCallback((lines: string[], replace = false) => {
+    const baseEntries = replace ? [] : entriesRef.current;
+    const nextEntries = appendLogLines(baseEntries, lines);
+    if (nextEntries === baseEntries) return;
 
-    entriesRef.current = [...entriesRef.current, ...newEntries];
-    if (entriesRef.current.length > config.maxEntries) {
-      entriesRef.current = entriesRef.current.slice(-config.maxEntries);
-    }
+    entriesRef.current = nextEntries.slice(-config.maxEntries);
     onNewEntries([...entriesRef.current]);
   }, [config.maxEntries, onNewEntries]);
 
@@ -234,10 +223,10 @@ export function useRealtimeLogs(
 
     const chunk = await latestFile.slice(currentCursor, size).text();
     fileByteCursorRef.current = size;
-    const { entries, nextCarry } = parseChunkToEntries(chunk, fileCarryRef.current);
+    const { lines, nextCarry } = splitCompleteLines(chunk, fileCarryRef.current);
     fileCarryRef.current = nextCarry;
-    pushEntries(entries);
-  }, [config.maxEntries, onNewEntries, pushEntries]);
+    applyLines(lines);
+  }, [applyLines, config.maxEntries, onNewEntries]);
 
   const poll = useCallback(async () => {
     if (pollingRef.current) return;
@@ -287,25 +276,7 @@ export function useRealtimeLogs(
       const remoteEvent = parseRemoteEvent(event.data);
       if (remoteEvent.lines.length === 0) return;
 
-      const parsedEntries: LogEntry[] = [];
-      for (const line of remoteEvent.lines) {
-        const entry = parseLogLine(line);
-        if (entry) {
-          parsedEntries.push(entry);
-        }
-      }
-
-      if (parsedEntries.length === 0) {
-        return;
-      }
-
-      if (remoteEvent.replay) {
-        entriesRef.current = parsedEntries.slice(-config.maxEntries);
-        onNewEntries([...entriesRef.current]);
-        return;
-      }
-
-      pushEntries(parsedEntries);
+      applyLines(remoteEvent.lines, remoteEvent.replay);
     };
 
     stream.onerror = () => {
@@ -315,7 +286,7 @@ export function useRealtimeLogs(
         setIsRunning(false);
       }
     };
-  }, [config.maxEntries, ensureSourceSynced, onNewEntries, pushEntries]);
+  }, [applyLines, ensureSourceSynced]);
 
   const start = useCallback(() => {
     if (!config.enabled) return;

@@ -377,8 +377,8 @@ function bufferLinesFromText(text) {
   carry = endsWithBreak ? '' : (parts.pop() ?? '');
 
   for (const line of parts) {
-    const normalized = line.trim();
-    if (!normalized) continue;
+    const normalized = line.replace(/\r$/, '');
+    if (!normalized.trim()) continue;
     pendingLines.push(normalized);
   }
 

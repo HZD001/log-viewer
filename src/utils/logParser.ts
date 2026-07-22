@@ -1,8 +1,10 @@
 import type { LogEntry, LogLevel } from '../types/log';
 
-// 日志解析正则表达式
-// 格式: 2026-03-01 23:34:04.554 INFO collect-worker worker运行中 task=... shop=...
-const LOG_PATTERN = /^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+(\w+)\s+(\S+)\s+(.+)$/;
+// 旧格式: 2026-03-01 23:34:04.554 INFO collect-worker 消息
+const LEGACY_LOG_PATTERN = /^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+(\w+)\s+(\S+)\s+(.+)$/;
+
+// 新格式: [2026-07-22 15:07:56.647] [info] (collect-upload) 消息
+const BRACKETED_LOG_PATTERN = /^\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\]\s+\[([^\]]+)\]\s*(?:\(([^)]+)\)\s*)?(.*)$/;
 
 // 字段解析正则
 const FIELD_PATTERN = /(\w+)="([^"]*)"|(\w+)=([^\s]+)/g;
@@ -10,10 +12,30 @@ const FIELD_PATTERN = /(\w+)="([^"]*)"|(\w+)=([^\s]+)/g;
 let idCounter = 0;
 
 export function parseLogLine(line: string): LogEntry | null {
-  const match = line.trim().match(LOG_PATTERN);
-  if (!match) return null;
+  const trimmedLine = line.trim();
+  const bracketedMatch = trimmedLine.match(BRACKETED_LOG_PATTERN);
+  const legacyMatch = trimmedLine.match(LEGACY_LOG_PATTERN);
+  if (!bracketedMatch && !legacyMatch) return null;
 
-  const [, timestampStr, level, service, rest] = match;
+  let timestampStr: string;
+  let level: string;
+  let service: string;
+  let rest: string;
+
+  if (bracketedMatch) {
+    [, timestampStr, level, service = '', rest] = bracketedMatch;
+
+    // 部分新日志未输出 (service)，但消息本身仍是完整的旧格式。
+    if (!service) {
+      const nestedLegacyMatch = rest.match(LEGACY_LOG_PATTERN);
+      if (nestedLegacyMatch) {
+        service = nestedLegacyMatch[3];
+        rest = nestedLegacyMatch[4];
+      }
+    }
+  } else {
+    [, timestampStr, level, service, rest] = legacyMatch!;
+  }
   
   // 解析字段
   const fields: Record<string, string> = {};
@@ -54,26 +76,44 @@ export function parseLogLine(line: string): LogEntry | null {
   return {
     id: `log-${++idCounter}`,
     timestamp: new Date(timestampStr),
-    level: level as LogLevel,
-    service,
+    level: level.toUpperCase() as LogLevel,
+    service: service || 'unknown',
     message: message.replace(/\s+/g, ' ').trim(),
     fields,
     raw: line
   };
 }
 
-export function parseLogs(text: string): LogEntry[] {
-  const lines = text.split('\n');
-  const entries: LogEntry[] = [];
-  
+export function appendLogLines(entries: LogEntry[], lines: string[]): LogEntry[] {
+  let nextEntries = entries;
+
   for (const line of lines) {
+    if (!line.trim()) continue;
+
     const entry = parseLogLine(line);
     if (entry) {
-      entries.push(entry);
+      if (nextEntries === entries) nextEntries = [...entries];
+      nextEntries.push(entry);
+      continue;
     }
+
+    if (nextEntries.length === 0) continue;
+    if (nextEntries === entries) nextEntries = [...entries];
+
+    const lastIndex = nextEntries.length - 1;
+    const previous = nextEntries[lastIndex];
+    nextEntries[lastIndex] = {
+      ...previous,
+      message: `${previous.message}\n${line}`,
+      raw: `${previous.raw}\n${line}`,
+    };
   }
-  
-  return entries;
+
+  return nextEntries;
+}
+
+export function parseLogs(text: string): LogEntry[] {
+  return appendLogLines([], text.split(/\r?\n/));
 }
 
 export function formatTimestamp(date: Date): string {
