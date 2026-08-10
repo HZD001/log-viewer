@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { FilterRule, HighlightRule, RuleCondition, LogEntry } from '../types/log';
 import { Plus, Trash2, ChevronDown, ChevronRight, Edit2, Check, X } from 'lucide-react';
 import cn from 'classnames';
+import { filterLogs } from '../utils/ruleEngine';
 
 interface RulePanelProps {
   entries: LogEntry[];
@@ -158,6 +159,36 @@ export function RulePanel({
   };
 
   const rules = activeTab === 'filter' ? filterRules : highlightRules;
+  const activeFilterCount = filterRules.filter(rule => rule.enabled).length;
+  const filteredCount = filterLogs(entries, filterRules).length;
+
+  const describeCondition = (condition: RuleCondition) => {
+    const fieldLabels: Record<RuleCondition['field'], string> = {
+      level: '级别',
+      service: '服务',
+      message: '消息',
+      field: condition.fieldName || '字段',
+    };
+    const operatorLabels: Record<RuleCondition['operator'], string> = {
+      equals: '=',
+      contains: '含',
+      regex: '正则',
+      startsWith: '开头',
+      endsWith: '结尾',
+    };
+    return `${fieldLabels[condition.field]} ${operatorLabels[condition.operator]} ${condition.value || '(空)'}`;
+  };
+
+  const applyQuickFilter = (name: string, conditions: FilterRule['conditions']) => {
+    onFilterRulesChange([{
+      id: `filter-${Date.now()}`,
+      name,
+      enabled: true,
+      type: 'include',
+      conditions,
+    }]);
+    setActiveTab('filter');
+  };
 
   return (
     <div className="h-full flex flex-col bg-white border-l border-gray-200">
@@ -177,6 +208,26 @@ export function RulePanel({
           高亮 ({highlightRules.length})
         </button>
       </div>
+
+      {activeTab === 'filter' && (
+        <div className="p-2 border-b border-gray-200 bg-gray-50">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-xs font-medium text-gray-700">快捷过滤</span>
+            <span className="text-[11px] text-gray-500">命中 {filteredCount.toLocaleString()} / {entries.length.toLocaleString()}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            <button onClick={() => applyQuickFilter('错误日志', [{ field: 'level', operator: 'regex', value: '^(ERROR|FATAL)$' }])} className="px-2 py-1.5 text-xs text-left bg-white border border-gray-200 rounded hover:border-red-300 hover:bg-red-50">错误</button>
+            <button onClick={() => applyQuickFilter('警告及以上', [{ field: 'level', operator: 'regex', value: '^(WARN|ERROR|FATAL)$' }])} className="px-2 py-1.5 text-xs text-left bg-white border border-gray-200 rounded hover:border-amber-300 hover:bg-amber-50">警告+</button>
+            <button onClick={() => applyQuickFilter('异常与失败', [{ field: 'message', operator: 'regex', value: '异常|失败|错误|超时|缺失' }])} className="px-2 py-1.5 text-xs text-left bg-white border border-gray-200 rounded hover:border-orange-300 hover:bg-orange-50">异常/失败</button>
+            <button onClick={() => applyQuickFilter('采集任务监控', [{ field: 'service', operator: 'equals', value: 'collect-task-monitor' }])} className="px-2 py-1.5 text-xs text-left bg-white border border-gray-200 rounded hover:border-blue-300 hover:bg-blue-50">任务监控</button>
+            <button onClick={() => applyQuickFilter('上传相关', [{ field: 'service', operator: 'equals', value: 'collect-upload' }])} className="px-2 py-1.5 text-xs text-left bg-white border border-gray-200 rounded hover:border-green-300 hover:bg-green-50">上传相关</button>
+          </div>
+          <div className="flex items-center justify-between mt-1.5">
+            <span className="text-[11px] text-gray-500">{activeFilterCount} 条启用规则</span>
+            {filterRules.length > 0 && <button onClick={() => onFilterRulesChange([])} className="text-[11px] text-gray-500 hover:text-red-600">清空过滤</button>}
+          </div>
+        </div>
+      )}
 
       <div className="flex-1 overflow-auto p-2">
         <div className="space-y-2">
@@ -203,12 +254,21 @@ export function RulePanel({
                   </div>
                 ) : (
                   <>
-                    <span className="flex-1 text-xs font-medium truncate pr-1 cursor-pointer" onClick={() => startEditingName(rule)} title={rule.name}>{rule.name}</span>
+                    <span className="flex-1 min-w-0 text-xs font-medium truncate pr-1 cursor-pointer" onClick={() => startEditingName(rule)} title={rule.name}>{rule.name}</span>
                     <button onClick={() => startEditingName(rule)} className="p-0.5 text-gray-400 hover:text-gray-600"><Edit2 size={10} /></button>
                   </>
                 )}
-                <button onClick={() => deleteRule(rule.id)} className="p-0.5 text-red-400 hover:text-red-600 ml-1"><Trash2 size={12} /></button>
+                <button onClick={() => deleteRule(rule.id)} className="p-0.5 text-red-400 hover:text-red-600 ml-1" title="删除规则"><Trash2 size={12} /></button>
               </div>
+
+              {!expandedRules.has(rule.id) && activeTab === 'filter' && (
+                <div
+                  className="px-8 pb-1.5 text-[11px] text-gray-500 truncate"
+                  title={(rule as FilterRule).conditions.map(describeCondition).join(' 且 ')}
+                >
+                  {(rule as FilterRule).conditions.map(describeCondition).join(' 且 ')}
+                </div>
+              )}
 
               {expandedRules.has(rule.id) && activeTab === 'filter' && (
                 <div className="p-2 space-y-2">

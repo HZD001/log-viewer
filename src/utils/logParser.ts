@@ -8,8 +8,20 @@ const BRACKETED_LOG_PATTERN = /^\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})
 
 // 字段解析正则
 const FIELD_PATTERN = /(\w+)="([^"]*)"|(\w+)=([^\s]+)/g;
+const STRUCTURED_FIELD_PATTERN = /^\s*([A-Za-z_][\w.-]*)\s*:\s*(?:"([^"]*)"|'([^']*)'|(\[[^\]]*\])|([^,}\n]+?))\s*,?\s*$/gm;
 
 let idCounter = 0;
+
+function parseStructuredFields(text: string): Record<string, string> {
+  const fields: Record<string, string> = {};
+  let match: RegExpExecArray | null;
+  const pattern = new RegExp(STRUCTURED_FIELD_PATTERN);
+  while ((match = pattern.exec(text)) !== null) {
+    const value = match[2] ?? match[3] ?? match[4] ?? match[5];
+    if (value !== undefined) fields[match[1]] = value.trim();
+  }
+  return fields;
+}
 
 export function parseLogLine(line: string): LogEntry | null {
   const trimmedLine = line.trim();
@@ -102,10 +114,12 @@ export function appendLogLines(entries: LogEntry[], lines: string[]): LogEntry[]
 
     const lastIndex = nextEntries.length - 1;
     const previous = nextEntries[lastIndex];
+    const continuationFields = parseStructuredFields(line);
     nextEntries[lastIndex] = {
       ...previous,
       message: `${previous.message}\n${line}`,
       raw: `${previous.raw}\n${line}`,
+      fields: { ...previous.fields, ...continuationFields },
     };
   }
 

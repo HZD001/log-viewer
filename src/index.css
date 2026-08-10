@@ -19,21 +19,46 @@ html, body, #root {
 
 /* 滚动条样式 */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 14px;
+  height: 14px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f1f1;
+  background: #eef2f7;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c1c1c1;
-  border-radius: 4px;
+  background: #9ca3af;
+  border: 3px solid #eef2f7;
+  border-radius: 999px;
+  min-height: 44px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #a8a8a8;
+  background: #6b7280;
+}
+
+::-webkit-scrollbar-corner {
+  background: #eef2f7;
+}
+
+* {
+  scrollbar-color: #9ca3af #eef2f7;
+  scrollbar-width: auto;
+}
+
+.log-scroll-area {
+  scrollbar-gutter: stable both-edges;
+}
+
+.log-scroll-area::-webkit-scrollbar {
+  width: 16px;
+  height: 16px;
+}
+
+.log-scroll-area::-webkit-scrollbar-thumb {
+  border-width: 3px;
+  min-height: 56px;
 }
 
 /* 选中文字样式 */

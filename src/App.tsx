@@ -3,9 +3,11 @@ import { LogList } from './components/LogList';
 import { LogDetail } from './components/LogDetail';
 import { RulePanel } from './components/RulePanel';
 import { TimeFilter, type TimeRange } from './components/TimeFilter';
+import { LevelFilter } from './components/LevelFilter';
 import { useRealtimeLogs, type RealtimeConfig, type RealtimeFileHandle } from './hooks/useRealtimeLogs';
 import { parseLogs } from './utils/logParser';
 import { filterLogs, createDefaultHighlightRule } from './utils/ruleEngine';
+import { matchesSearchQuery } from './utils/searchQuery';
 import {
   loadColumns,
   saveColumns,
@@ -24,9 +26,9 @@ import {
   type RealtimeMode,
   type RemoteSourceSettings,
 } from './utils/storage';
-import type { LogEntry, FilterRule, HighlightRule, LogStats, ColumnConfig } from './types/log';
+import type { LogEntry, FilterRule, HighlightRule, LogStats, ColumnConfig, LogLevel } from './types/log';
 import { DEFAULT_COLUMNS } from './types/log';
-import { Upload, Search, Settings, FileText, X, Clock, Play, Pause, Trash2, GripVertical, Cloud, Github, BookOpen, MoreHorizontal } from 'lucide-react';
+import { Upload, Search, Settings, FileText, X, Clock, Play, Pause, Trash2, GripVertical, Cloud, Github, BookOpen, MoreHorizontal, UploadCloud } from 'lucide-react';
 import cn from 'classnames';
 
 const SAMPLE_LOGS = '';
@@ -142,6 +144,7 @@ function App() {
   const [showAgentGuide, setShowAgentGuide] = useState(false);
   const [showRemoteConfigModal, setShowRemoteConfigModal] = useState(false);
   const [showCompactActions, setShowCompactActions] = useState(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [agentPasteText, setAgentPasteText] = useState('');
   const [remoteGuideMessage, setRemoteGuideMessage] = useState<string | null>(null);
   const [showStats] = useState(true);
@@ -150,6 +153,7 @@ function App() {
     end: null,
     enabled: false,
   });
+  const [selectedLevels, setSelectedLevels] = useState<LogLevel[]>([]);
   
   // Realtime config
   const [realtimeConfig] = useState<RealtimeConfig>({
@@ -167,11 +171,21 @@ function App() {
     const saved = loadColumns();
     return saved ? mergeWithDefaults(saved) : DEFAULT_COLUMNS.map(col => ({ ...col }));
   });
+  const dragDepthRef = useRef(0);
 
   const setRealtimeMode = useCallback((mode: RealtimeMode) => {
     setRealtimeModeState(mode);
     saveRealtimeMode(mode);
   }, []);
+
+  const handleRealtimeModeChange = useCallback((mode: RealtimeMode) => {
+    setRealtimeMode(mode);
+    setShowCompactActions(false);
+    if (mode !== 'remote') {
+      setShowRemoteConfigModal(false);
+      setRemoteGuideMessage(null);
+    }
+  }, [setRealtimeMode]);
 
   const setRemoteSettings = useCallback(
     (next: RemoteSourceSettings | ((prev: RemoteSourceSettings) => RemoteSourceSettings)) => {
@@ -294,11 +308,17 @@ function App() {
     setEntries(parsed);
     setSelectedEntry(null);
     setTimeRange({ start: null, end: null, enabled: false });
+    setSelectedLevels([]);
     return parsed.length;
   }, []);
 
   const filteredEntries = useMemo(() => {
     let result = entries;
+
+    if (selectedLevels.length > 0) {
+      const levelSet = new Set(selectedLevels);
+      result = result.filter(entry => levelSet.has(entry.level));
+    }
     
     if (timeRange.enabled && (timeRange.start || timeRange.end)) {
       result = result.filter(entry => {
@@ -313,18 +333,10 @@ function App() {
       result = filterLogs(result, filterRules);
     }
     
-    if (searchTerm.trim()) {
-      const term = searchTerm.toLowerCase();
-      result = result.filter(e =>
-        e.message.toLowerCase().includes(term) ||
-        e.service.toLowerCase().includes(term) ||
-        e.level.toLowerCase().includes(term) ||
-        Object.values(e.fields).some(v => v.toLowerCase().includes(term))
-      );
-    }
+    if (searchTerm.trim()) result = result.filter(entry => matchesSearchQuery(entry, searchTerm));
     
     return result;
-  }, [entries, filterRules, searchTerm, timeRange]);
+  }, [entries, filterRules, searchTerm, selectedLevels, timeRange]);
 
   const stats: LogStats = useMemo(() => {
     const byLevel = {} as Record<string, number>;
@@ -338,11 +350,16 @@ function App() {
     };
   }, [entries, filteredEntries]);
 
-  const handleFileImport = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const input = event.target;
+  const queryMatchCount = useMemo(
+    () => searchTerm.trim() ? entries.filter(entry => matchesSearchQuery(entry, searchTerm)).length : entries.length,
+    [entries, searchTerm]
+  );
 
+  const availableLevels = useMemo(() => {
+    return Array.from(new Set(entries.map((entry) => entry.level)));
+  }, [entries]);
+
+  const importLogFile = useCallback((file: File, origin: 'button' | 'drop' = 'button') => {
     if (isRunning) {
       stop();
     }
@@ -351,17 +368,80 @@ function App() {
     reader.onload = (e) => {
       const text = String(e.target?.result ?? '');
       const parsedCount = applyImportedFile(file, text, null);
+      const actionText = origin === 'drop' ? '拖入' : '导入';
       setSourceImportError(
         parsedCount === 0
           ? '文件读取成功，但未识别到可解析的日志记录。'
           : realtimeMode === 'remote'
-            ? `已导入 ${parsedCount} 条快照日志。当前为在线模式，请点“实时”连接在线源。`
-            : `已导入 ${parsedCount} 条日志。本地实时授权暂不可用，请使用在线源模式。`
+            ? `已${actionText} ${parsedCount} 条快照日志。当前为在线模式，请点“实时”连接在线源。`
+            : `已${actionText} ${parsedCount} 条日志。本地实时授权暂不可用，请使用在线源模式。`
       );
     };
     reader.readAsText(file);
-    input.value = '';
   }, [applyImportedFile, isRunning, realtimeMode, stop]);
+
+  const handleFileImport = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    importLogFile(file, 'button');
+    event.target.value = '';
+  }, [importLogFile]);
+
+  useEffect(() => {
+    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+
+    const setDragging = (next: boolean) => {
+      dragDepthRef.current = next ? 1 : 0;
+      setIsDraggingFiles(next);
+    };
+
+    const handleDragEnter = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dragDepthRef.current += 1;
+      setIsDraggingFiles(true);
+    };
+
+    const handleDragOver = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'copy';
+      }
+    };
+
+    const handleDragLeave = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) {
+        setDragging(false);
+      }
+    };
+
+    const handleDrop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      setDragging(false);
+
+      const file = event.dataTransfer?.files?.[0];
+      if (file) {
+        importLogFile(file, 'drop');
+      }
+    };
+
+    window.addEventListener('dragenter', handleDragEnter);
+    window.addEventListener('dragover', handleDragOver);
+    window.addEventListener('dragleave', handleDragLeave);
+    window.addEventListener('drop', handleDrop);
+
+    return () => {
+      window.removeEventListener('dragenter', handleDragEnter);
+      window.removeEventListener('dragover', handleDragOver);
+      window.removeEventListener('dragleave', handleDragLeave);
+      window.removeEventListener('drop', handleDrop);
+    };
+  }, [importLogFile]);
 
   const realtimeButtonTitle = useMemo(() => {
     if (isRunning) {
@@ -450,14 +530,6 @@ function App() {
   }, [agentPasteText, setRemoteSettings]);
 
   useEffect(() => {
-    if (realtimeMode !== 'remote') {
-      setShowRemoteConfigModal(false);
-      setRemoteGuideMessage(null);
-    }
-    setShowCompactActions(false);
-  }, [realtimeMode]);
-
-  useEffect(() => {
     if (!showAgentGuide && !showRemoteConfigModal && !showCompactActions) return;
 
     const onKeydown = (event: KeyboardEvent) => {
@@ -474,6 +546,16 @@ function App() {
 
   return (
     <div className="h-screen flex flex-col bg-gray-100">
+      {isDraggingFiles && (
+        <div className="fixed inset-0 z-[60] pointer-events-none flex items-center justify-center bg-blue-950/35 backdrop-blur-[1px]">
+          <div className="flex flex-col items-center gap-2 rounded-lg border border-blue-200 bg-white px-5 py-4 shadow-xl">
+            <UploadCloud size={28} className="text-blue-600" />
+            <div className="text-sm font-medium text-gray-800">松开即可导入日志文件</div>
+            <div className="text-xs text-gray-500">支持 .log / .txt</div>
+          </div>
+        </div>
+      )}
+
       <header className="relative bg-white border-b border-gray-200 px-4 py-2.5 shrink-0">
         <div className="overflow-x-auto">
           <div className="flex items-center gap-2 min-w-full w-max">
@@ -486,7 +568,7 @@ function App() {
               <Cloud size={14} className="text-gray-500" />
               <select
                 value={realtimeMode}
-                onChange={(e) => setRealtimeMode(e.target.value as RealtimeMode)}
+                onChange={(e) => handleRealtimeModeChange(e.target.value as RealtimeMode)}
                 className="text-xs bg-transparent text-gray-700 focus:outline-none"
                 title="实时来源模式"
               >
@@ -501,7 +583,7 @@ function App() {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="搜索日志内容..."
+                placeholder="搜索关键词，或输入 level:ERROR service:collect-upload shopId:216..."
                 className="h-8 w-full pl-9 pr-8 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               {searchTerm && (
@@ -516,6 +598,15 @@ function App() {
 
             <div className="shrink-0">
               <TimeFilter timeRange={timeRange} onChange={setTimeRange} />
+            </div>
+
+            <div className="shrink-0">
+              <LevelFilter
+                availableLevels={availableLevels}
+                selectedLevels={selectedLevels}
+                counts={stats.byLevel}
+                onChange={setSelectedLevels}
+              />
             </div>
 
             {realtimeMode === 'remote' && (
@@ -754,6 +845,11 @@ function App() {
           <span className="px-2 py-0.5 rounded bg-white border border-gray-200 text-blue-700">
             已过滤：<strong>{stats.filtered.toLocaleString()}</strong>
           </span>
+          {searchTerm.trim() && (
+            <span className="px-2 py-0.5 rounded bg-white border border-gray-200 text-amber-700">
+              查询命中：<strong>{queryMatchCount.toLocaleString()}</strong>
+            </span>
+          )}
           {realtimeMode === 'remote' && (
             <button
               onClick={() => setShowRemoteConfigModal(true)}
@@ -783,6 +879,12 @@ function App() {
               <span className="font-medium text-blue-600">
                 {timeRange.start?.toLocaleString('zh-CN') || '开始'} ~ {timeRange.end?.toLocaleString('zh-CN') || '结束'}
               </span>
+            </div>
+          )}
+          {selectedLevels.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-gray-500">级别:</span>
+              <span className="font-medium text-rose-600">{selectedLevels.join('/')}</span>
             </div>
           )}
           {Object.entries(stats.byLevel).slice(0, 5).map(([level, count]) => (

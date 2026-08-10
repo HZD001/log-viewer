@@ -18,16 +18,17 @@ const PRESET_RANGES = [
   { label: '最近15分钟', minutes: 15 },
   { label: '最近30分钟', minutes: 30 },
   { label: '最近1小时', minutes: 60 },
+  { label: '最近2小时', minutes: 120 },
   { label: '最近3小时', minutes: 180 },
   { label: '最近6小时', minutes: 360 },
   { label: '最近12小时', minutes: 720 },
   { label: '最近24小时', minutes: 1440 },
 ];
 
+type DatePreset = 'thisHour' | 'lastHour' | 'today' | 'yesterday';
+
 export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [startStr, setStartStr] = useState('');
-  const [endStr, setEndStr] = useState('');
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [dropdownPos, setDropdownPos] = useState({ top: 0, left: 0 });
 
@@ -46,11 +47,6 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
     const date = new Date(str);
     return isNaN(date.getTime()) ? null : date;
   };
-
-  useEffect(() => {
-    setStartStr(dateToInput(timeRange.start));
-    setEndStr(dateToInput(timeRange.end));
-  }, [timeRange]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -80,13 +76,11 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
   }, [isOpen]);
 
   const handleStartChange = (value: string) => {
-    setStartStr(value);
     const date = inputToDate(value);
     onChange({ ...timeRange, start: date, enabled: true });
   };
 
   const handleEndChange = (value: string) => {
-    setEndStr(value);
     const date = inputToDate(value);
     onChange({ ...timeRange, end: date, enabled: true });
   };
@@ -98,10 +92,44 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
     setIsOpen(false);
   };
 
+  const applyDatePreset = (preset: DatePreset) => {
+    const now = new Date();
+    let start: Date;
+    let end: Date;
+
+    switch (preset) {
+      case 'thisHour':
+        start = new Date(now);
+        start.setMinutes(0, 0, 0);
+        end = now;
+        break;
+      case 'lastHour':
+        start = new Date(now);
+        start.setHours(start.getHours() - 1, 0, 0, 0);
+        end = new Date(start);
+        end.setMinutes(59, 59, 999);
+        break;
+      case 'yesterday':
+        start = new Date(now);
+        start.setDate(start.getDate() - 1);
+        start.setHours(0, 0, 0, 0);
+        end = new Date(start);
+        end.setHours(23, 59, 59, 999);
+        break;
+      case 'today':
+      default:
+        start = new Date(now);
+        start.setHours(0, 0, 0, 0);
+        end = now;
+        break;
+    }
+
+    onChange({ start, end, enabled: true });
+    setIsOpen(false);
+  };
+
   const clearFilter = () => {
     onChange({ start: null, end: null, enabled: false });
-    setStartStr('');
-    setEndStr('');
     setIsOpen(false);
   };
 
@@ -161,7 +189,35 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
             </div>
 
             <div className="p-3 border-b border-gray-100">
-              <div className="text-xs text-gray-500 mb-2">快速选择</div>
+              <div className="text-xs text-gray-500 mb-2">按日期</div>
+              <div className="grid grid-cols-2 gap-1.5 mb-3">
+                <button
+                  onClick={() => applyDatePreset('today')}
+                  className="px-2 py-1.5 text-xs text-left text-gray-700 hover:bg-gray-100 rounded transition-colors"
+                >
+                  今天
+                </button>
+                <button
+                  onClick={() => applyDatePreset('yesterday')}
+                  className="px-2 py-1.5 text-xs text-left text-gray-700 hover:bg-gray-100 rounded transition-colors"
+                >
+                  昨天
+                </button>
+                <button
+                  onClick={() => applyDatePreset('thisHour')}
+                  className="px-2 py-1.5 text-xs text-left text-gray-700 hover:bg-gray-100 rounded transition-colors"
+                >
+                  本小时
+                </button>
+                <button
+                  onClick={() => applyDatePreset('lastHour')}
+                  className="px-2 py-1.5 text-xs text-left text-gray-700 hover:bg-gray-100 rounded transition-colors"
+                >
+                  上一小时
+                </button>
+              </div>
+
+              <div className="text-xs text-gray-500 mb-2">按最近时间</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {PRESET_RANGES.map(({ label, minutes }) => (
                   <button
@@ -183,7 +239,7 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
                   <label className="text-xs text-gray-500 block mb-1">开始时间</label>
                   <input
                     type="datetime-local"
-                    value={startStr}
+                    value={dateToInput(timeRange.start)}
                     onChange={(e) => handleStartChange(e.target.value)}
                     className="w-full text-sm border border-gray-300 rounded px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
@@ -193,7 +249,7 @@ export function TimeFilter({ timeRange, onChange }: TimeFilterProps) {
                   <label className="text-xs text-gray-500 block mb-1">结束时间</label>
                   <input
                     type="datetime-local"
-                    value={endStr}
+                    value={dateToInput(timeRange.end)}
                     onChange={(e) => handleEndChange(e.target.value)}
                     className="w-full text-sm border border-gray-300 rounded px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />

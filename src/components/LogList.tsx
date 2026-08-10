@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import type { LogEntry, HighlightRule, ColumnConfig } from '../types/log';
 import { formatTimestamp, getLevelColor, getLevelBgColor } from '../utils/logParser';
 import { getHighlightStyle } from '../utils/ruleEngine';
+import { getSearchHighlightTerms } from '../utils/searchQuery';
 import { X, Eye, EyeOff, RotateCcw } from 'lucide-react';
 import cn from 'classnames';
 
@@ -177,11 +178,15 @@ export function LogList({
 
   const highlightText = (text: string, search: string): React.ReactNode => {
     if (!search.trim()) return text;
-    const parts = text.split(new RegExp(`(${search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'));
-    return parts.map((part, i) => 
-      part.toLowerCase() === search.toLowerCase() ? 
-        <mark key={i} className="bg-yellow-300 text-black px-0.5 rounded">{part}</mark> : 
-        part
+    const terms = getSearchHighlightTerms(search)
+      .sort((a, b) => b.length - a.length)
+      .map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (terms.length === 0) return text;
+    const parts = text.split(new RegExp(`(${terms.join('|')})`, 'gi'));
+    return parts.map((part, i) =>
+      terms.some(term => new RegExp(`^${term}$`, 'i').test(part))
+        ? <mark key={i} className="bg-yellow-300 text-black px-0.5 rounded">{part}</mark>
+        : part
     );
   };
 
@@ -455,7 +460,7 @@ export function LogList({
 
       {/* Log List */}
       <div className="flex-1 relative min-h-0">
-        <div ref={parentRef} className="h-full overflow-auto">
+        <div ref={parentRef} className="log-scroll-area h-full overflow-auto">
           <div
             style={{
               height: `${virtualizer.getTotalSize()}px`,
